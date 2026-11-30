@@ -441,7 +441,12 @@ Stranded == wf.st = "RUNNING" /\ row[WF].st = "NONE"
 (*    RUNNING at the lookup, so both reads see the state at the lookup.                  *)
 (* 2. A signal persists in between: the lookup saw a WAITING workflow with no task. The  *)
 (*    same outcome is this step taken between that SignalPersist and its SignalSched,    *)
-(*    which the model already explores; the check writes nothing, so it can move there.  *)
+(*    a state the spec has; the check writes nothing, so it can move there. No config   *)
+(*    in models/ reaches it, though: those with a start retry or a second caller have   *)
+(*    MaxSignals = 0, and those with a signal run StartCreate once, on a workflow that  *)
+(*    does not exist yet. So this case rests on the argument above, not on a TLC        *)
+(*    verdict: NoOverlappingRuns and EventuallyDone are unchecked for it, and trace     *)
+(*    validation only replays recorded runs.                                            *)
 (* The opposite order (instance, then task) is not one step: a first start can finish   *)
 (* the workflow and remove its task between the reads.                                   *)
 StartCreate(c) ==
