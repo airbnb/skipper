@@ -3,6 +3,7 @@ package com.airbnb.skipper.integtest
 import com.airbnb.skipper.Actions
 import com.airbnb.skipper.Execute
 import com.airbnb.skipper.FeatureGate
+import com.airbnb.skipper.IWorkflowFactory
 import com.airbnb.skipper.ResultUnavailable
 import com.airbnb.skipper.SignalMethod
 import com.airbnb.skipper.StateField
@@ -44,6 +45,7 @@ import org.mockito.kotlin.whenever
 @Execution(ExecutionMode.SAME_THREAD)
 class InMemoryScheduleOnLeasedTaskTest {
     private lateinit var engine: SkipperEngine
+    private lateinit var workflowFactory: IWorkflowFactory
     private lateinit var store: WorkflowStore
     private lateinit var scheduler: Scheduler
     private lateinit var manager: SkipperSchedulerManager
@@ -60,6 +62,7 @@ class InMemoryScheduleOnLeasedTaskTest {
         whenever(deps.featureGate.isEnabled(FeatureGate.Keys.BUMP_TASK_VERSION_ON_HONORED_LEASE)).thenReturn(true)
         val runtime = deps.runtime
         engine = runtime.skipperEngine.get()
+        workflowFactory = runtime.workflowFactory.get()
         store = runtime.workflowStore.get()
         scheduler = runtime.scheduler.get()
         manager = runtime.skipperSchedulerManager.get()
@@ -106,6 +109,29 @@ class InMemoryScheduleOnLeasedTaskTest {
         assertEquals("done", (done.result.get() as CompletableFuture<String>).get())
         assertEquals(1, SlowActions.maxInFlight.get(), "the workflow must never execute concurrently with itself")
         assertEquals("hello", store.getWorkflow(id).get().state.get("poked").get())
+    }
+
+    @Test
+    fun proxySignalDuringAnInProcessRunStillHandsBackTheWorkflowResult() {
+        val id = "slow-${System.nanoTime()}"
+        engine.startWorkflow(
+            RunRequest.builder()
+                .workflowId(id)
+                .workflowClass(SlowWorkflow::class.java)
+                .workflowMethod("run")
+                .requestContext(requestContext)
+                .extraRequestData(ExtraRequestData())
+                .build(),
+        )
+        TestHelper(engine, scheduler, id).waitForCondition { SlowActions.executions.get() == 1 }
+
+        val workflow = workflowFactory.invoke(SlowWorkflow::class.java, id, requestContext, null, null)
+        workflow.poke("hello") // queues no copy here, so the engine's result future is ResultUnavailable
+        val result = workflow.getResultFor<String>(SlowWorkflow::class.java.getMethod("run"))
+        SlowActions.release.countDown()
+
+        assertEquals("done", result.get(30, TimeUnit.SECONDS))
+        assertEquals(1, SlowActions.maxInFlight.get(), "the workflow must never execute concurrently with itself")
     }
 
     open class SlowWorkflow : Workflow() {

@@ -63,8 +63,10 @@ open class SchedulerExecutionQueue
          * A due task is not queued in memory in two cases, and then nothing completes a Future in
          * this request's payload:
          * 1. A copy is already queued in this JVM.
-         * 2. The task's row is leased and the request honours that lease
-         *    ([ScheduleRequest.isHonorActiveLeaseWhenOverwriting]). The lease holder runs the task.
+         * 2. The task's row is leased, and the request honours that lease and bumps the row's version
+         *    ([ScheduleRequest.isHonorActiveLeaseWhenOverwriting],
+         *    [ScheduleRequest.isBumpVersionWhenHonoringLease]). The lease holder runs the task. Without
+         *    the bump a copy is still queued: nothing else would run the task for this request.
          *
          * @param request The request to schedule a task.
          * @return The scheduled task, and whether a copy carrying this request's payload was queued.
@@ -122,13 +124,14 @@ open class SchedulerExecutionQueue
                         .payload(null)
                         .build(),
                 )
-            if (outcome.leaseHonored) {
+            if (outcome.leaseHonored && request.isBumpVersionWhenHonoringLease) {
                 // The row has an active lease (Task.hasActiveLease): a worker fetched it, an in-memory
                 // copy is queued against it in some JVM (this one included), or it simply comes due
-                // within a lease. A copy here could run alongside whoever runs the row. A holder still
-                // working reruns the task when it finishes if the honoured write bumped the version
-                // (ScheduleRequest.isBumpVersionWhenHonoringLease); otherwise the row is delivered
-                // when it comes due or its lease lapses.
+                // within a lease. A copy here could run alongside whoever runs the row. The honoured
+                // write bumped the version, so a holder still working reruns the task when it
+                // finishes; a row nobody holds is delivered when it comes due or its lease lapses.
+                // Without the bump the holder's final remove would delete the row and nothing would
+                // run the task for this request, so the copy is queued below, as it always was.
                 log.info(
                     "task row is leased, leaving the task to the lease holder instead of queueing it in memory." +
                         " taskId={}. runAfter={}",
@@ -155,8 +158,9 @@ open class SchedulerExecutionQueue
          * to any other schedule of the same task. Paired with a concurrent in-memory schedule of that
          * task, whichever writes the row first, the task runs once:
          * 1. If the in-memory schedule writes first, this call honours its lease and enqueues nothing.
-         * 2. If this call writes first, the in-memory schedule honours this row's lease and queues no
-         *    copy, so the persistent scheduler delivers the task after the lease.
+         * 2. If this call writes first, the in-memory schedule honours this row's lease. With the
+         *    version bump it queues no copy, and the persistent scheduler delivers the task after the
+         *    lease. Without it, it runs the task in memory, as it would have with its own row.
          * 3. If nothing else schedules the task, the persistent scheduler delivers it after the lease.
          */
         open fun <T> scheduleAfterLease(request: ScheduleRequest<T>): Task<T> =

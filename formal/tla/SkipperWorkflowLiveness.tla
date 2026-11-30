@@ -37,6 +37,7 @@ CONSTANTS
                         \* like any other start, which only calibrates start_race_unguarded)
     NoLongPauses,       \* no in-memory copy waits in its queue for as long as a lease
     InMemoryHonorsLease,\* the in-memory path queues no copy when its backstop write honoured a lease
+                        \* and bumped the row's version (without the bump it queues one, as before)
                         \* (FALSE: it queues one anyway, which only calibrates inmem_overlap_unguarded)
     UserFailures,       \* the workflow body may fail: transient, non-retryable, retries exhausted
     FreeBody            \* the body's outcome is unconstrained (trace validation runs real workflows)
@@ -446,15 +447,17 @@ StartCreate(c) ==
 
 (* SchedulerExecutionQueue.schedule for a due workflow task: persist a leased backstop  *)
 (* row and queue the task in JVM n, unless it is already queued there, or the row write  *)
-(* honoured an active lease: the lease holder (a worker, or a copy queued against that   *)
-(* row in some JVM) runs it, and reruns it after its final write if the honoured write   *)
-(* bumped the version. The queued copy carries the workflow instance as it is now (wv):  *)
-(* the handler runs on that payload instead of reading the store again.                  *)
+(* honoured an active lease and bumped the version: the lease holder (a worker, or a     *)
+(* copy queued against that row in some JVM) runs it, and reruns it after its final      *)
+(* write. Without the bump the copy is queued: the holder's final remove would delete    *)
+(* the row and nothing else would run the task. The queued copy carries the workflow     *)
+(* instance as it is now (wv): the handler runs on that payload instead of reading the   *)
+(* store again.                                                                          *)
 InMemorySchedule(n) ==
     \/ /\ lq[n] = {}
        /\ LET r == Sched(WF, NewLease, TRUE) IN
             /\ row' = [row EXCEPT ![WF] = r]
-            /\ lq' = IF InMemoryHonorsLease /\ HonorsLease(WF, TRUE) THEN lq
+            /\ lq' = IF InMemoryHonorsLease /\ BumpOnHonoredLease /\ HonorsLease(WF, TRUE) THEN lq
                      ELSE [lq EXCEPT ![n] =
                        {[id |-> WF, ver |-> r.ver, ra |-> r.ra, rc |-> 0, rerun |-> FALSE, wv |-> wf.ver]}]
     \/ /\ lq[n] # {}

@@ -209,8 +209,9 @@ The findings behind these results:
    - The repair: the scheduler reports whether it honoured a lease (`Scheduler.scheduleWithOutcome`),
      and the queue then keeps no copy. A holder still running reruns the task after its final write,
      through the version bump that `BUMP_TASK_VERSION_ON_HONORED_LEASE` records. A row nobody holds
-     is delivered when it comes due or its lease lapses. `inmem_overlap` checks it, liveness
-     included. `NoLongPauses` no longer has to assume a start never stalls.
+     is delivered when it comes due or its lease lapses. With that gate off there is no bump and
+     nothing would rerun the task, so the queue keeps the copy, as before. `inmem_overlap` checks
+     it, liveness included. `NoLongPauses` no longer has to assume a start never stalls.
    - What remains is the copy that waits in its queue past its lease (finding 3): `inmem_start` with
      `NoOverlappingRuns` added still fails, by a lease lapsing under a queued copy.
    - Trace validation checks the engine against it on a recorded in-process signal sent during an

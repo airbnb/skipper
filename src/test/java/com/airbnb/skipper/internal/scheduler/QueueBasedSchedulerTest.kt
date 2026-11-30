@@ -153,6 +153,22 @@ class QueueBasedSchedulerTest {
         assertThrows(OptimisticLockingError::class.java) { persistentScheduler.remove(copy) }
     }
 
+    /**
+     * Without the version bump (BUMP_TASK_VERSION_ON_HONORED_LEASE off) the holder's final remove
+     * succeeds and deletes the row, so nothing would run the task for the honoured schedule. The copy
+     * is queued then, as it was before the lease check.
+     */
+    @Test
+    fun testInMemoryScheduleHonouringALeaseWithoutTheBumpStillQueuesACopy() {
+        whenever(mockClock.instant()).thenReturn(Instant.EPOCH)
+        scheduler.schedule(workflowTaskRequest())
+        val copy = scheduler.take<WorkflowInstance>(Task.Type.WORKFLOW)
+        val second = scheduler.schedule(workflowTaskRequest(bumpVersionWhenHonoringLease = false))
+        assertTrue(second.queuedInMemory)
+        assertEquals(copy.version, second.task.version, "the honoured write left the row alone")
+        assertEquals(1, scheduler.getQueue(Task.Type.WORKFLOW).size())
+    }
+
     private fun assertRunsOnlyInMemoryOn(
         node: SchedulerExecutionQueue,
         otherNode: SchedulerExecutionQueue,
@@ -162,7 +178,7 @@ class QueueBasedSchedulerTest {
         assertEquals(0, persistentScheduler.fetch<Any>(10).size(), "the persistent row must not be due while the task runs in memory")
     }
 
-    private fun workflowTaskRequest(): ScheduleRequest<WorkflowInstance> {
+    private fun workflowTaskRequest(bumpVersionWhenHonoringLease: Boolean = true): ScheduleRequest<WorkflowInstance> {
         val workflowInstance = TestUtils.getWorkflowInstance()
         return ScheduleRequest.builder<WorkflowInstance>()
             .id(workflowInstance.workflowId)
@@ -170,6 +186,7 @@ class QueueBasedSchedulerTest {
             .type(Task.Type.WORKFLOW)
             .payload(workflowInstance)
             .honorActiveLeaseWhenOverwriting(true)
+            .bumpVersionWhenHonoringLease(bumpVersionWhenHonoringLease)
             .build()
     }
 }
