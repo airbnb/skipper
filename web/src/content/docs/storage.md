@@ -114,6 +114,22 @@ files. It leaves out `schema_migrations`, which only records which migrations ra
 upgrade Skipper, read the release's new migrations before you give your tool the new files. Your
 tool can work out added columns and indexes, but not a rename or a change to existing data.
 
+### Character set
+
+Skipper's tables use `utf8mb4` with the `utf8mb4_bin` collation. Text may hold any Unicode
+character, and ids that differ only in case are different ids. This needs MySQL 5.7.9 or later (or
+MariaDB 10.2 or later) with the default `DYNAMIC` row format. Your connection's character set must
+also be `utf8mb4`, set on your JDBC URL or connection pool.
+
+Tables created before migration `V8` used 3-byte `utf8`. `V8` converts every text column and
+shortens `workflow_method` to 191 characters. Before you run it, check that
+`SELECT MAX(CHAR_LENGTH(workflow_method))` on your `workflow_instances` table returns 191 or less.
+Run it in strict SQL mode, so a longer method name stops the migration instead of being cut. Each
+statement copies its whole table and blocks writes while it runs, so apply it in a quiet window or
+with an online schema-change tool. If your own tool applies the schema, it must convert each
+existing column, not only the table default. Afterwards, `information_schema.COLUMNS` should show
+`utf8mb4_bin` for every text column of Skipper's tables.
+
 ### Running multiple instances
 
 Several instances of your service can share one MySQL database. Leases keep any task from being

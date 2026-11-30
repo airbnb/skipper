@@ -2,7 +2,7 @@ CREATE TABLE `${tablePrefix}workflow_instances` (
   `workflow_id` varchar(255) NOT NULL,
   `owner` varchar(255) NOT NULL,
   `workflow_class` varchar(255) NOT NULL,
-  `workflow_method` varchar(255) NOT NULL,
+  `workflow_method` varchar(191) NOT NULL,
   `input` text DEFAULT NULL,
   `state` text DEFAULT NULL,
   `result_value` text DEFAULT NULL,
@@ -22,4 +22,4 @@ CREATE TABLE `${tablePrefix}workflow_instances` (
   PRIMARY KEY (`owner`, `workflow_id`),
   INDEX `${tablePrefix}workflow_instance_index_by_owner_and_status` (`owner`, `status`, `workflow_class`, `workflow_method`),
   INDEX `${tablePrefix}workflow_instance_index_by_parent` (`owner`, `parent_workflow_id`, `status`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
