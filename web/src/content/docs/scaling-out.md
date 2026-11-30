@@ -174,9 +174,10 @@ config.schedulerQueueWeights = mapOf(
 
 A weight is a share, not an order, so a low weight slows a class down and never stops it:
 
-1. Every class with a task ready gets one task of each fetch first, whatever its weight. Only
-   the rest of the fetch is split by weight. With the default fetch size of 5 and the two classes
-   above both flooded, checkout gets 4 tasks of every fetch and the backfill gets 1.
+1. Each fetch is split between the classes with a task ready in proportion to their weights,
+   and a class whose part comes to less than one task gets one all the same. With a fetch size of
+   10 and weights 10, 1 and 1, the split is 8, 1 and 1. With the default fetch size of 5 and the
+   two classes above both flooded, checkout gets 4 tasks of every fetch and the backfill gets 1.
 2. When more classes have tasks ready than there are tasks in a fetch, each fetch picks among
    them at random, by weight. Every class has a chance on every fetch, so each is served over a
    few fetches. Raise `scheduler_fetch_count` if you have many workflow classes.

@@ -82,8 +82,8 @@ class SqliteFairShareFetchTest {
         scheduleReady("light", 200)
         val fetcher = FairShareFetcher(scheduler, mapOf("heavy" to 3), Random(1))
 
-        val fetched = fetcher.fetch(98, null).asJava()
-        assertEquals(73, fetched.count { it.queue == "heavy" })
+        val fetched = fetcher.fetch(100, null).asJava()
+        assertEquals(75, fetched.count { it.queue == "heavy" })
         assertEquals(25, fetched.count { it.queue == "light" })
     }
 

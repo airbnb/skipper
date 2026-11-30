@@ -34,10 +34,41 @@ class FairShareTest {
     }
 
     @Test
-    fun testSpareSlotsFollowTheWeights() {
+    fun testSlotsFollowTheWeights() {
         val weights = mapOf("a" to 3, "b" to 1)
-        // One each, then the 96 spare slots go 72 and 24.
-        assertEquals(mapOf("a" to 73, "b" to 25), FairShare.split(98, listOf("a", "b"), weights::getValue, random))
+        assertEquals(mapOf("a" to 75, "b" to 25), FairShare.split(100, listOf("a", "b"), weights::getValue, random))
+    }
+
+    @Test
+    fun testAQueueWhosePartIsUnderOneSlotGetsOneAndNoMore() {
+        val weights = mapOf("high" to 10, "med" to 1, "low" to 1)
+        val queues = listOf("high", "med", "low")
+        // 10 slots by weight are 8.3, 0.8 and 0.8: the small queues are raised to one, not two.
+        repeat(50) {
+            assertEquals(mapOf("high" to 8, "med" to 1, "low" to 1), FairShare.split(10, queues, weights::getValue, random))
+        }
+        // 5 slots by weight are 4.2, 0.4 and 0.4: raising both to one takes a slot from the heavy queue.
+        assertEquals(mapOf("high" to 3, "med" to 1, "low" to 1), FairShare.split(5, queues, weights::getValue, random))
+    }
+
+    @Test
+    fun testSlotsLeftByRoundingGoToTheQueueFurthestBelowItsPart() {
+        val weights = mapOf("a" to 6, "b" to 3, "c" to 1)
+        // 5 slots by weight are 3, 1.5 and 0.5: "c" is raised to one and "b" stays at one.
+        assertEquals(mapOf("a" to 3, "b" to 1, "c" to 1), FairShare.split(5, listOf("a", "b", "c"), weights::getValue, random))
+        // 7 slots are 4.2, 2.1 and 0.7.
+        assertEquals(mapOf("a" to 4, "b" to 2, "c" to 1), FairShare.split(7, listOf("a", "b", "c"), weights::getValue, random))
+    }
+
+    @Test
+    fun testATieForALeftoverSlotIsNotAlwaysWonByTheSameQueue() {
+        val winners = HashSet<String>()
+        repeat(200) {
+            val shares = FairShare.split(3, listOf("a", "b"), equalWeights, random)
+            assertEquals(3, shares.values.sum())
+            winners.add(shares.entries.single { it.value == 2 }.key)
+        }
+        assertEquals(setOf("a", "b"), winners)
     }
 
     @Test

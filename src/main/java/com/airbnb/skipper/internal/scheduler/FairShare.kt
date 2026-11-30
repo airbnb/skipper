@@ -17,14 +17,15 @@ internal object FairShare {
     /**
      * Splits [slots] between [queues], which all have work ready.
      *
-     * 1. With at least one slot per queue, every queue gets one slot first, whatever its weight. The
-     *    slots left over are split in proportion to the weights. This first slot is what keeps a
-     *    low-weight queue moving while a heavy one is flooded.
+     * 1. With at least one slot per queue, the slots are split in proportion to the weights, and a
+     *    queue whose part comes to less than one slot gets one all the same. With 10 slots and
+     *    weights 10, 1 and 1 the split is 8, 1 and 1. That one slot is what keeps a low-weight queue
+     *    moving while a heavy one is flooded.
      * 2. With fewer slots than queues, each slot goes to a different queue, drawn at random with a
      *    chance in proportion to its weight. Every queue has a chance in every split, so over
      *    repeated splits every queue is served.
      *
-     * @return the slots of each queue that got any; they add up to [slots] at most.
+     * @return the slots of each queue that got any; they add up to [slots].
      */
     fun split(
         slots: Int,
@@ -40,17 +41,25 @@ internal object FairShare {
         if (slots < contenders.size) {
             return drawDistinct(slots, weights, random).associateWith { 1 }
         }
-        val spare = (slots - contenders.size).toLong()
         val totalWeight = weights.values.sum()
-        val shares = contenders.associateWithTo(LinkedHashMap()) { 1 + (spare * weights.getValue(it) / totalWeight).toInt() }
-        // Whole slots lost to rounding down go to the queues that were rounded down the most. Ties
-        // are broken at random so that the same queue does not win them every time.
-        val unassigned = slots - shares.values.sum()
-        contenders
-            .shuffled(random)
-            .sortedByDescending { spare * weights.getValue(it) % totalWeight }
-            .take(unassigned)
-            .forEach { shares[it] = shares.getValue(it) + 1 }
+        // Each queue's exact part is slots * weight / totalWeight. Start from that part rounded down,
+        // and from one where it rounds down to nothing.
+        val shares = contenders.associateWithTo(LinkedHashMap()) { (slots * weights.getValue(it) / totalWeight).toInt().coerceAtLeast(1) }
+        // How far a queue's share is below its exact part, scaled by totalWeight to stay in whole numbers.
+        val shortfall = { queue: String -> slots * weights.getValue(queue) - shares.getValue(queue) * totalWeight }
+        // Ties are broken at random so that the same queue does not win or lose them every time.
+        val tieBreak = contenders.shuffled(random)
+        // Rounding down leaves slots over: they go one at a time to the queue furthest below its part.
+        while (shares.values.sum() < slots) {
+            val queue = tieBreak.maxByOrNull(shortfall)!!
+            shares[queue] = shares.getValue(queue) + 1
+        }
+        // Raising small parts to one can hand out too many: take them back one at a time from the
+        // queue furthest above its part, never from a queue that is down to its one slot.
+        while (shares.values.sum() > slots) {
+            val queue = tieBreak.filter { shares.getValue(it) > 1 }.minByOrNull(shortfall)!!
+            shares[queue] = shares.getValue(queue) - 1
+        }
         return shares
     }
 
