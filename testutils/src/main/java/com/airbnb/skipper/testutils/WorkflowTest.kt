@@ -85,7 +85,7 @@ abstract class WorkflowTest {
         config.injector = injectorFromBoundFields()
         configure(config)
         this.config = config
-        runtime = SkipperRuntime(config, schedulerInstrumentation = Tracing.installIfRequested(config))
+        runtime = SkipperRuntime(config, config.injector, Tracing.installIfRequested(config))
         workflowFactory = runtime.workflowFactory.get()
         helper = WorkflowTestHelper(runtime, workflowId, clock = clock)
         runtime.skipperSchedulerManager.get().start()

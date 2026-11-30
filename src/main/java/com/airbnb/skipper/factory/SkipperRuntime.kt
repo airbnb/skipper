@@ -57,13 +57,19 @@ import javax.inject.Provider
  * no reset methods.
  */
 class SkipperRuntime
-    @JvmOverloads
+    /** For Skipper's own test harness; see [SchedulerInstrumentation]. Not a supported extension point. */
     constructor(
         val config: SkipperConfig,
-        val injector: SkipperInjector = config.injector,
-        /** For Skipper's own test harness; see [SchedulerInstrumentation]. Not a supported extension point. */
-        private val schedulerInstrumentation: SchedulerInstrumentation = SchedulerInstrumentation.None,
+        val injector: SkipperInjector,
+        private val schedulerInstrumentation: SchedulerInstrumentation,
     ) {
+        // Kept apart from the constructor above so its JVM signatures stay those of earlier releases.
+        @JvmOverloads
+        constructor(
+            config: SkipperConfig,
+            injector: SkipperInjector = config.injector,
+        ) : this(config, injector, SchedulerInstrumentation.None)
+
         init {
             validateStorageBackends(config)
         }

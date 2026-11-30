@@ -8,8 +8,8 @@ event. Otherwise the highest event TLC printed as matched tells how far the mode
 event is the first write it could not explain.
 
 With --require-accepted it prints nothing unless no workflow run, or no scheduler run that fetched
-a task, was accepted,
-which fails: a check that covered nothing must not pass.
+a task under a concurrency limit, was accepted, which fails: a check that covered nothing must not
+pass. A run with no limit asks for the fetch size whatever its count, so it does not check the limit.
 
 With --expect-rejected (the mutants.py self-test) the roles swap: every model should be rejected,
 and the ones accepted are listed as survivors.
@@ -74,13 +74,13 @@ def main():
 
 
 def require_accepted(rows):
-    """Fails unless a workflow run and a scheduler run that fetched a task were accepted."""
+    """Fails unless a workflow run and a scheduler run that fetched a task under a limit were accepted."""
     accepted = [r for r in rows if r["status"] == "model" and verdict(r["dir"])[0] == "accepted"]
     missing = []
     if not any(r.get("kind", "workflow") == "workflow" for r in accepted):
         missing.append("no workflow run was accepted")
-    if not any(r.get("kind") == "scheduler" and r["fetched"] > 0 for r in accepted):
-        missing.append("no scheduler run with a fetched task was accepted")
+    if not any(r.get("kind") == "scheduler" and r["fetched"] > 0 and r["limit"] > 0 for r in accepted):
+        missing.append("no scheduler run with a fetched task and a concurrency limit was accepted")
     for line in missing:
         print(f"{line}: nothing of that kind was checked")
     return 1 if missing else 0

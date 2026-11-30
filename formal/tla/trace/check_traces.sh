@@ -16,7 +16,7 @@
 #   INCONCLUSIVE  TLC did not decide within $TRACE_BUDGET seconds (default 300)
 #
 # Exits 1 when any run is rejected, and when no workflow run, or no scheduler run that fetched a
-# task, is accepted. An inconclusive one does not fail the run but is listed
+# task under a concurrency limit, is accepted. An inconclusive one does not fail the run but is listed
 # (and flagged as a warning on GitHub Actions): a rejection needs TLC to exhaust every
 # interleaving, so a slow trace may be hiding one. With --self-test it then corrupts every accepted trace in a
 # few ways (mutants.py) and exits 1 unless the checker rejects all of them, which guards against a

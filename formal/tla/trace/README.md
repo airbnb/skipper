@@ -165,7 +165,7 @@ move the way the model says, and does the fetch loop ask for what its free slots
 1. **Recording.** With `-PskipperTraceDir=<dir>`, the test harness also gives each runtime a
    `SchedulerTraceRecorder`, which writes `sched-<uuid>.ndjson`.
    - The runtime builds its in-memory queue and its task handlers through a
-     `SchedulerInstrumentation`, an optional argument of `SkipperRuntime`'s constructor. That is the
+     `SchedulerInstrumentation`, passed to a constructor of `SkipperRuntime` of its own. That is the
      one seam in the engine. It only decides what gets built, it is not on `SkipperConfig`, and it
      is not a supported extension point. The recorder builds a `TracingExecutionQueue`, a subclass that
      records each `add`, `take` and `markFinished`, and wraps each handler in a
@@ -199,7 +199,8 @@ move the way the model says, and does the fetch loop ask for what its free slots
    whose fetches are sized from the backlog, is skipped, because they are constants of the model.
    So is a run in which the test adds a task to the queue itself, doing the fetch loop's job by
    hand. Nothing else is skipped, and `check_traces.sh` fails when there are no scheduler files or
-   when no scheduler run that fetched a task is accepted.
+   when no scheduler run that fetched a task under a concurrency limit is accepted. A run with no
+   limit always asks for the fetch size, so on its own it says nothing about free slots.
 3. **Checking.** [`SkipperSchedulerTrace.tla`](SkipperSchedulerTrace.tla) replays the events
    against `SkipperScheduler` with one instance.
    - A step consumes the next event, taking its action and landing on its admitted count. The

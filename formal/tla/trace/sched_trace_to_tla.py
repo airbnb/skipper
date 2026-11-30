@@ -120,7 +120,8 @@ def convert(path, out_dir):
     open(os.path.join(target, "MC.tla"), "w").write(tla)
     open(os.path.join(target, "MC.cfg"), "w").write(cfg)
     fetched = sum(1 for e in events if e["act"] == "Add" and e["origin"] == "fetched")
-    print(json.dumps({**report, "status": "model", "dir": target, "events": len(events), "fetched": fetched}))
+    print(json.dumps({**report, "status": "model", "dir": target, "events": len(events), "fetched": fetched,
+                      "limit": constants["Limit"]}))
 
 
 def main():
