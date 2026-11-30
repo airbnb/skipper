@@ -108,8 +108,9 @@ defaults (1 ms to 60 s, and powers of four from 1 to about 4 million) do not fit
 
 A ready-made Grafana dashboard for these metrics ships next to the plugin:
 [`skipper-dashboard.json`](https://github.com/airbnb/skipper/blob/main/plugins/prometheus/grafana/skipper-dashboard.json).
-It is built for Grafana 10 or newer and uses only the time series and stat panels and the
-Prometheus data source, so there is nothing else to install.
+It was built and tested on Grafana 13. It uses only the time series and stat panels and the
+Prometheus data source, so there is nothing else to install; older Grafana releases have not been
+tried.
 
 #### Before you import
 
@@ -188,17 +189,29 @@ Anything above zero in **Dead letters** is a workflow that stopped making progre
 requeued from the admin UI. The bundled schedulers count at most 1000 failed tasks, so a larger
 queue reads 1000. A rising
 **Failures** or **Action errors** value points you to the Workflows and Actions rows, which break
-the same numbers down by workflow class and by action.
+the same numbers down by workflow class and by action. **Failures** counts executions that stopped
+a workflow: a non-retryable error, or retries exhausted, which leaves the workflow waiting for a
+manual retry. Errors the engine retries on its own are under **Retries and timeouts by workflow**
+in the Workflow and action details row, counted once per attempt.
 
 The same queries work as alert rules. Two that are worth having from day one:
 
-```promql
-# A task is in the dead-letter queue
-max(skipper_schedulerManager_failedTasksCount) > 0
-
-# The backlog has been above 1000 due tasks
-max(skipper_schedulerManager_backloggedTasksCount) > 1000
+```yaml
+groups:
+  - name: skipper
+    rules:
+      # A task is in the dead-letter queue
+      - alert: SkipperDeadLetters
+        expr: max by (job) (skipper_schedulerManager_failedTasksCount) > 0
+      # The backlog has stayed above 1000 due tasks for 10 minutes
+      - alert: SkipperBacklog
+        expr: max by (job) (skipper_schedulerManager_backloggedTasksCount) > 1000
+        for: 10m
 ```
+
+Both gauges count the tasks of one service's store, and every instance of that service reports the
+same value. `max by (job)` therefore gives one value per service, and the alert carries the `job`
+label of the service it is about. This assumes each service is scraped as its own `job`.
 
 #### If panels are empty or need adapting
 
