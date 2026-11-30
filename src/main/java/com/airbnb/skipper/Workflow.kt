@@ -76,6 +76,12 @@ abstract class Workflow {
      */
     val resumeExecutionMap: MutableMap<String, CompletableFuture<Any?>> = mutableMapOf()
 
+    /**
+     * Set by the workflow proxy. Given a future from [resumeExecutionMap], returns one that reads the
+     * result from the store when this process does not run the workflow (ResultUnavailable).
+     */
+    internal final var resumedResultFallback: ((CompletableFuture<Any?>) -> CompletableFuture<Any?>)? = null
+
     companion object {
         const val DEFAULT_WAIT_DURATION_DAYS: Long = 365
     }
@@ -483,7 +489,7 @@ abstract class Workflow {
      */
     final fun <R> getResultFor(function: KCallable<R?>): CompletableFuture<R> {
         if (resumeExecutionMap.containsKey(function.name)) {
-            val result = resumeExecutionMap[function.name]!!
+            val result = resumedResult(function.name)
             val isCompletableFuture = function.returnType.jvmErasure == CompletableFuture::class ||
                 function.returnType.javaClass.isAssignableFrom(CompletableFuture::class.java)
             if (!isCompletableFuture) {
@@ -499,7 +505,7 @@ abstract class Workflow {
 
     final fun <R> getResultFor(function: Method): CompletableFuture<R> {
         if (resumeExecutionMap.containsKey(function.name)) {
-            val result = resumeExecutionMap[function.name]!!
+            val result = resumedResult(function.name)
             if (!function.returnType.isAssignableFrom(CompletableFuture::class.java)) {
                 return result.get() as CompletableFuture<R>
             }
@@ -507,6 +513,11 @@ abstract class Workflow {
         }
         // TODO: if there is no live result, trigger a new workflow execution run.
         throw IllegalStateException("there is no result handle available for workflow method ${function.name}")
+    }
+
+    private fun resumedResult(workflowMethod: String): CompletableFuture<Any?> {
+        val result = resumeExecutionMap[workflowMethod]!!
+        return resumedResultFallback?.invoke(result) ?: result
     }
 
     /**

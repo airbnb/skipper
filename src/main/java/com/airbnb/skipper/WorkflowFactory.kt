@@ -175,6 +175,7 @@ open class WorkflowFactory
                         // Signal result contains a response which a handle of the workflow instance result and can be
                         // waited on, so we will cache that object so that the client can get a hold of it later if needed.
                         (self as Workflow).resumeExecutionMap[signalResult.workflowInstance.workflowMethod] = signalResult.workflowInstance.result
+                        self.resumedResultFallback = { result -> readFromStoreWhenUnavailable(result, workflowId) }
                         return@MethodHandler signalResponse.get()
                     }
                     if (queryMethodAnnotation != null) {
@@ -420,6 +421,25 @@ open class WorkflowFactory
                 throw IllegalArgumentException("Workflow invocation validation failed: " + errors.joinToString(", "))
             }
         }
+
+        /**
+         * A signal that queued no copy of the workflow in this process (the task's row was leased, or a
+         * copy was already queued) leaves a result future failed with [ResultUnavailable]. Read the
+         * result from the store then, as a start does. Runs only when the caller asks for the result
+         * ([Workflow.getResultFor]), so a signal whose result nobody reads holds no thread polling.
+         */
+        private fun readFromStoreWhenUnavailable(
+            result: CompletableFuture<Any?>,
+            workflowId: String
+        ): CompletableFuture<Any?> =
+            result.handle<CompletableFuture<Any?>> { _, e ->
+                val cause = if (e is CompletionException) e.cause ?: e else e
+                if (cause is ResultUnavailable) {
+                    CompletableFuture.supplyAsync({ handleTransientError(cause, workflowId) }, executor)
+                } else {
+                    result
+                }
+            }.thenCompose { it }
 
         private fun handleTransientError(
             error: Throwable,
