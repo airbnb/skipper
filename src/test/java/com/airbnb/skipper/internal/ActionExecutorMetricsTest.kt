@@ -40,6 +40,7 @@ class ActionExecutorMetricsTest {
     private val metrics = TaggedMetrics()
     private lateinit var mockClock: Clock
     private lateinit var actionExecutor: ActionExecutor
+    private lateinit var executionContext: ExecutionContext
 
     @BeforeEach
     fun setup() {
@@ -161,11 +162,46 @@ class ActionExecutorMetricsTest {
         assertThat(metrics.timerStops()).isEqualTo(1)
     }
 
+    @Test
+    fun `a metrics failure does not lose the checkpoint or the result of a successful async action`() {
+        metrics.failing = true
+        val actions = DemoActions()
+        val future = execute("greetLater", actions) as CompletableFuture<*>
+
+        actions.pending.complete("Hello World")
+
+        assertThat(future.get(5, TimeUnit.SECONDS)).isEqualTo("Hello World")
+        val checkpoint = executionContext.dirtyCheckpoints.single()
+        assertThat(checkpoint.isResultIsAsync).isTrue()
+        assertThat(checkpoint.isTransient).isFalse()
+    }
+
+    @Test
+    fun `a metrics failure does not lose the checkpoint or the error of a failed async action`() {
+        metrics.failing = true
+        val actions = DemoActions()
+        val future = execute("greetLater", actions) as CompletableFuture<*>
+
+        actions.pending.completeExceptionally(IllegalStateException("backend down"))
+
+        assertThatThrownBy { future.get(5, TimeUnit.SECONDS) }
+            .hasCauseInstanceOf(NonRetryableError::class.java)
+            .hasMessageContaining("backend down")
+        assertThat(executionContext.dirtyCheckpoints.single().isResultIsAsync).isTrue()
+    }
+
     private fun execute(
         methodName: String,
         actions: DemoActions = DemoActions()
     ): Any? {
         val method = DemoActions::class.java.declaredMethods.first { it.name == methodName }
+        executionContext =
+            ExecutionContext
+                .builder()
+                .workflow(TestUtils.getWorkflowInstance())
+                .clock(mockClock)
+                .executorService(Executors.newSingleThreadExecutor())
+                .build()
         return actionExecutor.executeAction(
             ActionExecutor.ExecuteActionRequest
                 .builder()
@@ -173,14 +209,7 @@ class ActionExecutorMetricsTest {
                 .proxyMethod(method)
                 .originalMethod(method)
                 .arg(arrayOf<Any>("World"))
-                .executionContext(
-                    ExecutionContext
-                        .builder()
-                        .workflow(TestUtils.getWorkflowInstance())
-                        .clock(mockClock)
-                        .executorService(Executors.newSingleThreadExecutor())
-                        .build()
-                )
+                .executionContext(executionContext)
                 .retryStrategy(FixedRetryStrategy(Duration.ofSeconds(1), 1))
                 .build()
         )
@@ -190,6 +219,8 @@ class ActionExecutorMetricsTest {
     private class TaggedMetrics : NoOpMetrics() {
         private val resultTags = CopyOnWriteArrayList<Map<String, String>>()
         private val stops = CopyOnWriteArrayList<String>()
+
+        @Volatile var failing = false
 
         fun results(): List<Map<String, String>> = resultTags.toList()
 
@@ -202,6 +233,7 @@ class ActionExecutorMetricsTest {
             if (names.last() != "actionExecutionResult") return super.counter(tags, *names)
             return object : SkipperCounter {
                 override fun inc() {
+                    if (failing) throw IllegalArgumentException("label names do not match")
                     resultTags.add(tags.toMap())
                 }
 
@@ -227,6 +259,7 @@ class ActionExecutorMetricsTest {
                 override fun time(): SkipperTimer.Context =
                     object : SkipperTimer.Context {
                         override fun stop(): Long {
+                            if (failing) throw IllegalStateException("timer backend rejected the sample")
                             stops.add(names.last())
                             return 0
                         }

@@ -324,8 +324,18 @@ open class ActionExecutor
                                 }
                                 // Finish the span after async action completes
                                 span.finish()
-                                timing.stop()
-                                countActionResult(request, err, asyncCause)
+                                // A Metrics that throws must not skip the checkpoint below.
+                                try {
+                                    timing.stop()
+                                    countActionResult(request, err, asyncCause)
+                                } catch (metricsError: Exception) {
+                                    log.warn(
+                                        "Failed to report metrics for async action {}#{}",
+                                        request.baseActionClass.simpleName,
+                                        request.actionMethodName,
+                                        metricsError,
+                                    )
+                                }
                                 if (!isTransient) {
                                     request.incrementActionIteration()
                                 }
