@@ -23,6 +23,7 @@ import com.airbnb.skipper.WorkflowCancelledException
 import com.airbnb.skipper.WorkflowInstance
 import com.airbnb.skipper.internal.api.ActionCheckpoint
 import com.airbnb.skipper.internal.storage.WorkflowStore
+import com.airbnb.skipper.metrics.SkipperTimer
 import com.google.common.collect.ImmutableMap
 import io.opentracing.Tracer
 import io.vavr.collection.List
@@ -467,7 +468,8 @@ open class ActionExecutor
                 // For async actions, the span is finished in the whenComplete handler
                 if (!isAsyncResult) {
                     span.finish()
-                    timing.stop()
+                    // A Metrics that throws must not skip the iteration count and checkpoint below.
+                    stopTimingSafely(timing, request)
                 }
                 if (shouldIncrementIteration) {
                     request.incrementActionIteration()
@@ -487,6 +489,27 @@ open class ActionExecutor
                         request,
                     )
                 }
+            }
+        }
+
+        /**
+         * Stops the execution timer of a synchronous action without letting a failing Metrics escape.
+         * This lives in its own method because the same try/catch written inline in the `finally` of
+         * [executeAction] let the exception escape when the action returned normally.
+         */
+        private fun stopTimingSafely(
+            timing: SkipperTimer.Context,
+            request: ExecuteActionRequest,
+        ) {
+            try {
+                timing.stop()
+            } catch (metricsError: Exception) {
+                log.warn(
+                    "Failed to report the execution time of action {}#{}",
+                    request.baseActionClass.simpleName,
+                    request.actionMethodName,
+                    metricsError,
+                )
             }
         }
 

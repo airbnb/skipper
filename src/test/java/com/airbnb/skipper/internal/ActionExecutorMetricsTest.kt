@@ -190,6 +190,27 @@ class ActionExecutorMetricsTest {
         assertThat(executionContext.dirtyCheckpoints.single().isResultIsAsync).isTrue()
     }
 
+    @Test
+    fun `a timer failure does not lose the checkpoint or the result of a successful synchronous action`() {
+        metrics.failingTimer = true
+
+        assertThat(execute("greet")).isEqualTo("Hello World")
+
+        val checkpoint = executionContext.dirtyCheckpoints.single()
+        assertThat(checkpoint.isResultIsAsync).isFalse()
+        assertThat(checkpoint.isTransient).isFalse()
+    }
+
+    @Test
+    fun `a timer failure does not lose the checkpoint or the error of a failed synchronous action`() {
+        metrics.failingTimer = true
+
+        assertThatThrownBy { execute("refuse") }
+            .isInstanceOf(NonRetryableError::class.java)
+            .hasMessageContaining("no World")
+        assertThat(executionContext.dirtyCheckpoints.single().isResultIsAsync).isFalse()
+    }
+
     private fun execute(
         methodName: String,
         actions: DemoActions = DemoActions()
@@ -221,6 +242,9 @@ class ActionExecutorMetricsTest {
         private val stops = CopyOnWriteArrayList<String>()
 
         @Volatile var failing = false
+
+        /** Only the timer throws; the result counter keeps working. */
+        @Volatile var failingTimer = false
 
         fun results(): List<Map<String, String>> = resultTags.toList()
 
@@ -259,7 +283,7 @@ class ActionExecutorMetricsTest {
                 override fun time(): SkipperTimer.Context =
                     object : SkipperTimer.Context {
                         override fun stop(): Long {
-                            if (failing) throw IllegalStateException("timer backend rejected the sample")
+                            if (failing || failingTimer) throw IllegalStateException("timer backend rejected the sample")
                             stops.add(names.last())
                             return 0
                         }
