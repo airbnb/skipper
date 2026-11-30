@@ -177,7 +177,7 @@ description behind the **i** icon in its title saying what it counts.
 | Workflow store | Rate, errors and p99 latency of each store operation, and the size of persisted payloads. |
 | Timers, compensation and callbacks | Timers firing, compensation outcomes, and callback handlers that threw. |
 | Cluster and task partitioning | The task-ID range each member owns and the health of membership heartbeats. Relevant with [task partitioning](/docs/scaling-out/). |
-| Cancellation, versioning and shutdown | In-flight cancellations, version gate violations and unexpected engine errors. |
+| Cancellation, versioning and engine errors | In-flight cancellations, version gate violations and unexpected engine errors. |
 
 The first four rows are open and fit on about one screen; they are the ones to watch. The other six
 are collapsed and open with a click on the row title when you need to dig into one area.
@@ -185,7 +185,8 @@ are collapsed and open with a click on the row title when you need to dig into o
 Start with the Overview row. A growing **Task backlog** means tasks are due faster than the fleet
 handles them: check the Scheduler row, then **Concurrency by instance** under Scheduler details.
 Anything above zero in **Dead letters** is a workflow that stopped making progress until it is
-requeued from the admin UI. A rising
+requeued from the admin UI. The bundled schedulers count at most 1000 failed tasks, so a larger
+queue reads 1000. A rising
 **Failures** or **Action errors** value points you to the Workflows and Actions rows, which break
 the same numbers down by workflow class and by action.
 
@@ -206,6 +207,12 @@ max(skipper_schedulerManager_backloggedTasksCount) > 1000
   The **Job** and **Instance** filters are filled from that metric.
 - **Some panels are empty.** A series appears only once the engine has reported it, so panels for
   errors, timers, compensation or partitioning stay empty until that happens for the first time.
+- **An error happened but its panel shows nothing.** The rate panels cannot show the first
+  occurrence of an event after a process start: the engine creates a counter series on its first
+  increment, so Prometheus first sees it at 1 and has no earlier sample to compute a rate from. A
+  service with one such error per deploy shows clean error panels; later occurrences in the same
+  process do show. A forced scheduler shutdown is counted once as the process stops
+  (`skipper_schedulerManager_forcedShutdown_total`), so it has no panel: look for it in the logs.
 - **You changed the metric prefix.** The dashboard expects the default `skipper` prefix. Replace
   `skipper_` throughout the file with your prefix before importing.
 - **You use your own store or scheduler.** The storage panels match the bundled MySQL and SQLite

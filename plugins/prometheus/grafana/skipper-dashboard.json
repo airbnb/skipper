@@ -278,7 +278,7 @@
       "type": "stat",
       "id": 4,
       "title": "Failures",
-      "description": "Workflow executions per second that ended in a non-retryable or unexpected error. Retryable errors are not counted here: the engine reschedules those.",
+      "description": "Workflow executions per second that ended in a non-retryable or unexpected error. Retryable errors are not counted here: the engine reschedules those. A counter series is created by its first increment and a rate needs two samples, so the first occurrence per series after a process start does not show here.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -479,7 +479,7 @@
       "type": "stat",
       "id": 7,
       "title": "Dead letters",
-      "description": "Scheduler tasks parked as failed. Each one is a workflow that stopped making progress until it is requeued from the admin UI.",
+      "description": "Scheduler tasks parked as failed. Each one is a workflow that stopped making progress until it is requeued from the admin UI. The bundled schedulers count at most 1000 failed tasks, so a larger queue reads 1000.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -617,7 +617,7 @@
       "type": "timeseries",
       "id": 10,
       "title": "Failures by workflow",
-      "description": "Workflow executions that ended in a non-retryable or unexpected error, for each workflow class.",
+      "description": "Workflow executions that ended in a non-retryable or unexpected error, for each workflow class. A counter series is created by its first increment and a rate needs two samples, so the first occurrence per series after a process start does not show here.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -838,7 +838,7 @@
       "type": "timeseries",
       "id": 15,
       "title": "Backlog and dead-letter queue",
-      "description": "Due tasks not yet picked up, and tasks parked as failed. Both are store-wide counts reported by every instance.",
+      "description": "Due tasks not yet picked up, and tasks parked as failed. Both are store-wide counts reported by every instance. The bundled schedulers count at most 1000 failed tasks, so a larger queue reads 1000.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -1407,7 +1407,7 @@
           "type": "timeseries",
           "id": 25,
           "title": "Task throughput",
-          "description": "Tasks fetched from the store, taken off the in-memory queue by a worker, and handled. Fetched runs below the other two because a workflow started on this instance is queued here directly, without a fetch.",
+          "description": "Tasks taken off the in-memory queue by a worker, and tasks handled. Fetches from the store are not shown: the engine counts fetch rounds, not the tasks a round returns.",
           "datasource": {
             "type": "prometheus",
             "uid": "${datasource}"
@@ -1419,17 +1419,6 @@
             "h": 8
           },
           "targets": [
-            {
-              "datasource": {
-                "type": "prometheus",
-                "uid": "${datasource}"
-              },
-              "refId": "A",
-              "expr": "sum (rate(skipper_schedulerManager_fetchedTasks_total{job=~\"$job\", instance=~\"$instance\"}[$__rate_interval]))",
-              "legendFormat": "fetched",
-              "range": true,
-              "editorMode": "code"
-            },
             {
               "datasource": {
                 "type": "prometheus",
@@ -1623,7 +1612,7 @@
           "type": "timeseries",
           "id": 28,
           "title": "Scheduler trouble",
-          "description": "Fetch rounds skipped because the instance was at its concurrency limit, errors in the fetch and worker loops, and tasks marked as failed.",
+          "description": "Fetch rounds skipped because the instance was at its concurrency limit, errors in the fetch and worker loops, and tasks marked as failed. A counter series is created by its first increment and a rate needs two samples, so the first occurrence per series after a process start does not show here.",
           "datasource": {
             "type": "prometheus",
             "uid": "${datasource}"
@@ -2682,7 +2671,7 @@
           "type": "timeseries",
           "id": 36,
           "title": "Store errors by operation",
-          "description": "Workflow store calls that failed, by operation.",
+          "description": "Workflow store calls that failed, by operation. A counter series is created by its first increment and a rate needs two samples, so the first occurrence per series after a process start does not show here.",
           "datasource": {
             "type": "prometheus",
             "uid": "${datasource}"
@@ -3353,7 +3342,7 @@
     {
       "type": "row",
       "id": 46,
-      "title": "Cancellation, versioning and shutdown",
+      "title": "Cancellation, versioning and engine errors",
       "collapsed": true,
       "gridPos": {
         "x": 0,
@@ -3482,7 +3471,7 @@
           "type": "timeseries",
           "id": 48,
           "title": "Version gate violations",
-          "description": "Workflow instances whose stored version for a change is outside the range the running code supports.",
+          "description": "Workflow instances whose stored version for a change is outside the range the running code supports. A counter series is created by its first increment and a rate needs two samples, so the first occurrence per series after a process start does not show here.",
           "datasource": {
             "type": "prometheus",
             "uid": "${datasource}"
@@ -3543,7 +3532,7 @@
           "type": "timeseries",
           "id": 49,
           "title": "Unexpected engine errors",
-          "description": "Errors the engine did not expect, and scheduler shutdowns that had to interrupt running tasks. Any non-zero value deserves a look at the logs.",
+          "description": "Errors the engine did not expect. Any non-zero value deserves a look at the logs. A counter series is created by its first increment and a rate needs two samples, so the first occurrence per series after a process start does not show here. Forced scheduler shutdowns are not shown for the same reason: the counter is incremented once, as the process stops.",
           "datasource": {
             "type": "prometheus",
             "uid": "${datasource}"
@@ -3585,17 +3574,6 @@
               "refId": "C",
               "expr": "sum (rate(skipper_compensationFlowTaskHandler_unexpectedError_total{job=~\"$job\", instance=~\"$instance\"}[$__rate_interval]))",
               "legendFormat": "compensation handler",
-              "range": true,
-              "editorMode": "code"
-            },
-            {
-              "datasource": {
-                "type": "prometheus",
-                "uid": "${datasource}"
-              },
-              "refId": "D",
-              "expr": "sum (rate(skipper_schedulerManager_forcedShutdown_total{job=~\"$job\", instance=~\"$instance\"}[$__rate_interval]))",
-              "legendFormat": "forced shutdown",
               "range": true,
               "editorMode": "code"
             }
