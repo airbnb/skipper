@@ -192,8 +192,13 @@ Tasks written before the upgrade are all in one queue named `default`, which sha
 workflow classes like any other queue until those tasks have run. Fair share needs the
 `V8__add_scheduler_task_queue` MySQL migration (see [Storage](/docs/storage/)); apply it before
 deploying the version that has it. Instances still on the previous version keep working against
-the migrated table, and their tasks go to the `default` queue. The `fair_share_fetch` feature key
-turns it off and goes back to the random sample.
+the migrated table, and their tasks go to the `default` queue.
+
+The `fair_share_fetch` feature key turns fair share off and goes back to the random sample. It
+only changes how tasks are fetched: this version reads and writes the `queue_name` column whatever
+the key says, so against a MySQL database without the migration no task can be scheduled or
+fetched, and the key does not help. The way out is to apply the migration or go back to the
+previous version.
 
 | Metric | Meaning |
 |---|---|
