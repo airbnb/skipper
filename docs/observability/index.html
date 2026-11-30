@@ -65,6 +65,152 @@ scrape endpoint you already have, for example <code>prometheus-metrics-exporter-
 <pre class="astro-code github-dark" style="background-color:#24292e;color:#e1e4e8; overflow-x: auto;" tabindex="0" data-language="java"><code><span class="line"><span style="color:#E1E4E8">config.</span><span style="color:#B392F0">setMetrics</span><span style="color:#E1E4E8">(cfg </span><span style="color:#F97583">-></span><span style="color:#F97583"> new</span><span style="color:#B392F0"> PrometheusMetrics</span><span style="color:#E1E4E8">(PrometheusRegistry.defaultRegistry));</span></span></code></pre>
 <p>Histogram bucket boundaries for timers and for value histograms are constructor parameters if the
 defaults (1 ms to 60 s, and powers of four from 1 to about 4 million) do not fit your workload.</p>
+<h3 id="grafana-dashboard">Grafana dashboard</h3>
+<p>A ready-made Grafana dashboard for these metrics ships next to the plugin:
+<a href="https://github.com/airbnb/skipper/blob/main/plugins/prometheus/grafana/skipper-dashboard.json"><code>skipper-dashboard.json</code></a>.
+It was built and tested on Grafana 13. It uses only the time series and stat panels and the
+Prometheus data source, so there is nothing else to install; older Grafana releases have not been
+tried.</p>
+<h4 id="before-you-import">Before you import</h4>
+<p>The dashboard reads what Prometheus has scraped from your service, so two things must already be
+in place:</p>
+<ol>
+<li>Your service installs <code>PrometheusMetrics</code> as shown above and serves the registry on a scrape
+endpoint.</li>
+<li>Prometheus scrapes that endpoint, and Grafana has that Prometheus as a data source.</li>
+</ol>
+<pre class="astro-code github-dark" style="background-color:#24292e;color:#e1e4e8; overflow-x: auto;" tabindex="0" data-language="yaml"><code><span class="line"><span style="color:#6A737D"># prometheus.yml</span></span>
+<span class="line"><span style="color:#85E89D">scrape_configs</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#E1E4E8">  - </span><span style="color:#85E89D">job_name</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">my-service</span></span>
+<span class="line"><span style="color:#85E89D">    static_configs</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#E1E4E8">      - </span><span style="color:#85E89D">targets</span><span style="color:#E1E4E8">: [</span><span style="color:#9ECBFF">"my-service-host:9400"</span><span style="color:#E1E4E8">]</span></span></code></pre>
+<p>The <code>job</code> and <code>instance</code> labels Prometheus attaches to every scrape are what the dashboard’s
+<strong>Job</strong> and <strong>Instance</strong> filters select on.</p>
+<h4 id="import-through-the-grafana-ui">Import through the Grafana UI</h4>
+<ol>
+<li>Download
+<a href="https://raw.githubusercontent.com/airbnb/skipper/main/plugins/prometheus/grafana/skipper-dashboard.json"><code>skipper-dashboard.json</code></a>.</li>
+<li>In Grafana, open <strong>Dashboards</strong>, then <strong>New → Import</strong>.</li>
+<li>Upload the file, or paste its contents into the JSON box, and click <strong>Load</strong>.</li>
+<li>Choose a folder if you want one and click <strong>Import</strong>.</li>
+<li>On the dashboard, pick your Prometheus data source in the <strong>Data source</strong> drop-down at the top
+left. With a single Prometheus data source it is selected for you.</li>
+</ol>
+<h4 id="provision-it-as-code">Provision it as code</h4>
+<p>To have Grafana load the dashboard from disk instead, point a
+<a href="https://grafana.com/docs/grafana/latest/administration/provisioning/#dashboards">dashboard provider</a>
+at a directory and copy the file into it unchanged:</p>
+<pre class="astro-code github-dark" style="background-color:#24292e;color:#e1e4e8; overflow-x: auto;" tabindex="0" data-language="yaml"><code><span class="line"><span style="color:#6A737D"># &#x3C;grafana provisioning dir>/dashboards/skipper.yaml</span></span>
+<span class="line"><span style="color:#85E89D">apiVersion</span><span style="color:#E1E4E8">: </span><span style="color:#79B8FF">1</span></span>
+<span class="line"><span style="color:#85E89D">providers</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#E1E4E8">  - </span><span style="color:#85E89D">name</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">skipper</span></span>
+<span class="line"><span style="color:#85E89D">    type</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">file</span></span>
+<span class="line"><span style="color:#85E89D">    options</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#85E89D">      path</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">/var/lib/grafana/dashboards/skipper</span></span></code></pre>
+<p>The dashboard chooses its data source through a dashboard variable, so the file has no data source
+ID to rewrite for either route.</p>
+<h4 id="using-the-dashboard">Using the dashboard</h4>
+<p>The filters at the top narrow every panel: <strong>Job</strong> and <strong>Instance</strong> select which processes to look
+at, and <strong>Workflow</strong> limits the workflow panels to chosen workflow classes. Each panel has a
+description behind the <strong>i</strong> icon in its title saying what it counts.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Row</th><th>What it answers</th></tr></thead><tbody><tr><td>Overview</td><td>Is the engine healthy right now: workflow starts, completions and failures, action error ratio, task backlog and dead-letter queue.</td></tr><tr><td>Workflows</td><td>What workflow executions end in, and which workflow classes are failing.</td></tr><tr><td>Actions</td><td>Which actions fail and how long each takes (p99).</td></tr><tr><td>Scheduler</td><td>Whether the fleet keeps up: backlog and dead-letter queue over time, and the outcome of handled tasks.</td></tr><tr><td>Workflow and action details</td><td>Starts by outcome, completions, retries and timeouts per workflow class, signals, and overall action throughput and latency.</td></tr><tr><td>Scheduler details</td><td>Task throughput, per-instance concurrency against the limit, in-memory queue size, fetch and worker errors, lease renewals, lock conflicts, and latency of scheduler calls to the task table.</td></tr><tr><td>Workflow store</td><td>Rate, errors and p99 latency of each store operation, and the size of persisted payloads.</td></tr><tr><td>Timers, compensation and callbacks</td><td>Timers firing, compensation outcomes, and callback handlers that threw.</td></tr><tr><td>Cluster and task partitioning</td><td>The task-ID range each member owns and the health of membership heartbeats. Relevant with <a href="/docs/scaling-out/">task partitioning</a>.</td></tr><tr><td>Cancellation, versioning and engine errors</td><td>In-flight cancellations, version gate violations and unexpected engine errors.</td></tr></tbody></table>
+<p>The first four rows are open and fit on about one screen; they are the ones to watch. The other six
+are collapsed and open with a click on the row title when you need to dig into one area.</p>
+<p>Start with the Overview row. A growing <strong>Task backlog</strong> means tasks are due faster than the fleet
+handles them: check the Scheduler row, then <strong>Concurrency by instance</strong> under Scheduler details.
+Anything above zero in <strong>Dead letters</strong> is a workflow that stopped making progress until it is
+requeued from the admin UI. The bundled schedulers count at most 1000 failed tasks, so a larger
+queue reads 1000. A rising
+<strong>Failures</strong> or <strong>Action errors</strong> value points you to the Workflows and Actions rows, which break
+the same numbers down by workflow class and by action. <strong>Failures</strong> counts executions that stopped
+a workflow: a non-retryable error, or retries exhausted, which leaves the workflow waiting for a
+manual retry. Errors the engine retries on its own are under <strong>Retries and timeouts by workflow</strong>
+in the Workflow and action details row, counted once per attempt.</p>
+<p>The same queries work as alert rules. Two that are worth having from day one:</p>
+<pre class="astro-code github-dark" style="background-color:#24292e;color:#e1e4e8; overflow-x: auto;" tabindex="0" data-language="yaml"><code><span class="line"><span style="color:#85E89D">groups</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#E1E4E8">  - </span><span style="color:#85E89D">name</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">skipper</span></span>
+<span class="line"><span style="color:#85E89D">    rules</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#6A737D">      # A task is in the dead-letter queue</span></span>
+<span class="line"><span style="color:#E1E4E8">      - </span><span style="color:#85E89D">alert</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">SkipperDeadLetters</span></span>
+<span class="line"><span style="color:#85E89D">        expr</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">max by (job) (skipper_schedulerManager_failedTasksCount) > 0</span></span>
+<span class="line"><span style="color:#6A737D">      # The backlog has stayed above 1000 due tasks for 10 minutes</span></span>
+<span class="line"><span style="color:#E1E4E8">      - </span><span style="color:#85E89D">alert</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">SkipperBacklog</span></span>
+<span class="line"><span style="color:#85E89D">        expr</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">max by (job) (skipper_schedulerManager_backloggedTasksCount) > 1000</span></span>
+<span class="line"><span style="color:#85E89D">        for</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">10m</span></span></code></pre>
+<p>Both gauges count the tasks of one service’s store, and every instance of that service reports the
+same value. <code>max by (job)</code> therefore gives one value per service, and the alert carries the <code>job</code>
+label of the service it is about. This assumes each service is scraped as its own <code>job</code>.</p>
+<h4 id="if-panels-are-empty-or-need-adapting">If panels are empty or need adapting</h4>
+<ul>
+<li><strong>Every panel says “No data”.</strong> Check that the <strong>Data source</strong> drop-down points at the Prometheus
+that scrapes your service, and that <code>skipper_schedulerManager_maxTasks</code> returns a series there.
+The <strong>Job</strong> and <strong>Instance</strong> filters are filled from that metric.</li>
+<li><strong>Some panels are empty.</strong> A series appears only once the engine has reported it, so panels for
+errors, timers, compensation or partitioning stay empty until that happens for the first time.</li>
+<li><strong>An error happened but its panel shows nothing.</strong> The rate panels cannot show the first
+occurrence of an event after a process start: the engine creates a counter series on its first
+increment, so Prometheus first sees it at 1 and has no earlier sample to compute a rate from. A
+service with one such error per deploy shows clean error panels; later occurrences in the same
+process do show. A forced scheduler shutdown is counted once as the process stops
+(<code>skipper_schedulerManager_forcedShutdown_total</code>), so it has no panel: look for it in the logs.</li>
+<li><strong>You changed the metric prefix.</strong> The dashboard expects the default <code>skipper</code> prefix. Replace
+<code>skipper_</code> throughout the file with your prefix before importing.</li>
+<li><strong>You use your own store or scheduler.</strong> The storage panels match the bundled MySQL and SQLite
+implementations (<code>skipper_mysqlWorkflowStore_*</code>, <code>skipper_sqliteWorkflowStore_*</code> and the
+matching scheduler names). A custom implementation reports under its own names and needs its own
+panels.</li>
+<li><strong>Latency looks coarse.</strong> Latency panels are quantiles estimated from histogram buckets, so they
+are only as precise as the <code>timerBuckets</code> passed to <code>PrometheusMetrics</code>.</li>
+</ul>
 <h3 id="your-own-backend">Your own backend</h3>
 <p>Implement <code>Metrics</code> and install it the same way:</p>
 <pre class="astro-code github-dark" style="background-color:#24292e;color:#e1e4e8; overflow-x: auto;" tabindex="0" data-language="kotlin"><code><span class="line"><span style="color:#E1E4E8">config.metrics </span><span style="color:#F97583">=</span><span style="color:#B392F0"> ComponentFactory</span><span style="color:#E1E4E8"> { </span><span style="color:#B392F0">MyMetrics</span><span style="color:#E1E4E8">() }</span></span></code></pre>
