@@ -515,7 +515,9 @@ open class ActionExecutor
 
         /**
          * Counts one finished execution of an action method, synchronous or asynchronous. On failure,
-         * [error] is the Skipper error the failure was mapped to and [cause] is what the action threw.
+         * [error] is the Skipper error the failure was mapped to and [cause] is what the action threw. A
+         * failing Metrics is logged and never escapes, so it cannot change the action's result or
+         * checkpoint.
          */
         private fun countActionResult(
             request: ExecuteActionRequest,
@@ -535,7 +537,16 @@ open class ActionExecutor
                     .put(ERROR_TAG, error.javaClass.simpleName)
                     .put(ERROR_CAUSE, (cause ?: error).javaClass.simpleName)
             }
-            metrics.counter(tags.build(), METRIC_COMPONENT_NAME, ACTION_EXECUTION_RESULT).inc()
+            try {
+                metrics.counter(tags.build(), METRIC_COMPONENT_NAME, ACTION_EXECUTION_RESULT).inc()
+            } catch (metricsError: Exception) {
+                log.warn(
+                    "Failed to count the result of action {}#{}",
+                    request.baseActionClass.simpleName,
+                    request.actionMethodName,
+                    metricsError,
+                )
+            }
         }
 
         /**

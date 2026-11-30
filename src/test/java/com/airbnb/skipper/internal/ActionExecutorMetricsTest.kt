@@ -211,6 +211,28 @@ class ActionExecutorMetricsTest {
         assertThat(executionContext.dirtyCheckpoints.single().isResultIsAsync).isFalse()
     }
 
+    @Test
+    fun `a metrics failure does not turn a successful synchronous action into a retried failure`() {
+        metrics.failing = true
+
+        assertThat(execute("greet")).isEqualTo("Hello World")
+
+        val checkpoint = executionContext.dirtyCheckpoints.single()
+        assertThat(checkpoint.isResultIsAsync).isFalse()
+        assertThat(checkpoint.isTransient).isFalse()
+        assertThat(checkpoint.result.isRight).isTrue()
+    }
+
+    @Test
+    fun `a metrics failure does not replace the error of a failed synchronous action`() {
+        metrics.failing = true
+
+        assertThatThrownBy { execute("refuse") }
+            .isInstanceOf(NonRetryableError::class.java)
+            .hasMessageContaining("no World")
+        assertThat(executionContext.dirtyCheckpoints.single().isResultIsAsync).isFalse()
+    }
+
     private fun execute(
         methodName: String,
         actions: DemoActions = DemoActions()
