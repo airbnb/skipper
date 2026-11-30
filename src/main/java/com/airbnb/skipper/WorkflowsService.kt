@@ -366,6 +366,7 @@ open class WorkflowsService
          *
          * @throws IllegalStateException if the latest run is CANCELLED and its workflow method sets
          *     `compensateOnCancel`, because this service cannot tell whether it will still compensate.
+         *     Later calls keep throwing for as long as that run is the latest and still CANCELLED.
          */
         fun nextRunId(key: String): Optional<String> {
             val (run, instance) = latestRun(key) ?: return Optional.of(runId(key, 1))
@@ -387,7 +388,8 @@ open class WorkflowsService
                 WorkflowInstance.Status.ERROR -> !hasCompensationFlow(instance)
                 WorkflowInstance.Status.CANCELLED -> {
                     check(!WorkflowInspector.isCompensateOnCancel(instance.workflowClass, instance.workflowMethod)) {
-                        "Cannot tell whether cancelled workflow ${instance.workflowId} will still be compensated"
+                        "Cannot tell whether cancelled workflow ${instance.workflowId} will still be compensated, " +
+                            "so nextRunId throws while it stays CANCELLED"
                     }
                     true
                 }

@@ -88,7 +88,7 @@ and so on. Every run keeps its own history.
 finished once it has completed, timed out, or finished compensating. A failed run is finished too,
 unless Skipper is about to compensate it. A cancelled run is finished too, unless its workflow
 method sets `compensateOnCancel`. For that run `nextRunId` throws, because `WorkflowsService` cannot
-tell whether it will still compensate.
+tell whether it will still compensate. It keeps throwing for as long as that run stays cancelled.
 
 ```kotlin
 val key = "reindex-${customer.id}"
@@ -122,7 +122,8 @@ the next run until an operator resolves it, for example with `reExecuteWorkflows
 Use one key for one workflow class, and do not end a key in `_r` followed by a number. Otherwise two
 keys can end up with the same run ids. Finding the latest run reads every run of the key, so it suits
 keys with a handful of runs. Deleting a run hides every later run from the lookup, so delete only the
-latest run. Reviving an older run with `resetWorkflowsFromError` or `rewindWorkflow` gives the key two
+latest run. Deleting the latest run makes `nextRunId` return its id again, so delete it only once
+its execution has stopped. Cancelling it is not enough. Reviving an older run with `resetWorkflowsFromError` or `rewindWorkflow` gives the key two
 live runs, so revive only the latest run.
 
 ## Rewinding a workflow

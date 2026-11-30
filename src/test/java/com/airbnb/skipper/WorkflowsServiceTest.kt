@@ -517,7 +517,18 @@ class WorkflowsServiceTest {
     fun nextRunId_afterACancelledRunThatMayCompensate_shouldThrow() {
         givenRuns(createWorkflowInstance("job", WorkflowInstance.Status.CANCELLED, "compensatedOnCancel"))
 
-        assertThrows(IllegalStateException::class.java) { workflowsService.nextRunId("job") }
+        val thrown = assertThrows(IllegalStateException::class.java) { workflowsService.nextRunId("job") }
+        assertTrue(thrown.message!!.contains("throws while it stays CANCELLED"))
+    }
+
+    /** A cancelled compensateOnCancel run stops throwing once its compensation starts, and frees its key once compensation completes. */
+    @Test
+    fun nextRunId_afterACancelledRunStartsCompensating_shouldStopThrowing() {
+        givenRuns(createWorkflowInstance("job", WorkflowInstance.Status.COMPENSATION_IN_PROGRESS, "compensatedOnCancel"))
+        assertEquals(Optional.empty<String>(), workflowsService.nextRunId("job"))
+
+        givenRuns(createWorkflowInstance("job", WorkflowInstance.Status.COMPENSATION_COMPLETED, "compensatedOnCancel"))
+        assertEquals(Optional.of("job_r2"), workflowsService.nextRunId("job"))
     }
 
     /** Stubs the store so exactly [runs] exist, with no checkpoints. */
