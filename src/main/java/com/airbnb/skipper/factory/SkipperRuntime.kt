@@ -30,6 +30,7 @@ import com.airbnb.skipper.internal.scheduler.ExecutionTimeoutHandler
 import com.airbnb.skipper.internal.scheduler.LeaseRenewalManager
 import com.airbnb.skipper.internal.scheduler.Scheduler
 import com.airbnb.skipper.internal.scheduler.SchedulerExecutionQueue
+import com.airbnb.skipper.internal.scheduler.SchedulerInstrumentation
 import com.airbnb.skipper.internal.scheduler.Task
 import com.airbnb.skipper.internal.scheduler.TaskHandler
 import com.airbnb.skipper.internal.scheduler.TimerTaskHandler
@@ -56,11 +57,19 @@ import javax.inject.Provider
  * no reset methods.
  */
 class SkipperRuntime
-    @JvmOverloads
+    /** For Skipper's own test harness; see [SchedulerInstrumentation]. Not a supported extension point. */
     constructor(
         val config: SkipperConfig,
-        val injector: SkipperInjector = config.injector
+        val injector: SkipperInjector,
+        private val schedulerInstrumentation: SchedulerInstrumentation,
     ) {
+        // Kept apart from the constructor above so its JVM signatures stay those of earlier releases.
+        @JvmOverloads
+        constructor(
+            config: SkipperConfig,
+            injector: SkipperInjector = config.injector,
+        ) : this(config, injector, SchedulerInstrumentation.None)
+
         init {
             validateStorageBackends(config)
         }
@@ -255,7 +264,7 @@ class SkipperRuntime
         }
 
         val schedulerExecutionQueue: Provider<SchedulerExecutionQueue> = singleton {
-            SchedulerExecutionQueue(
+            schedulerInstrumentation.executionQueue(
                 scheduler.get(),
                 config.utcClock,
                 config.schedulerTaskLeaseDuration
@@ -384,7 +393,7 @@ class SkipperRuntime
                 executionTimeoutHandler.get(),
                 Task.Type.COMPENSATION,
                 compensationFlowTaskHandler.get()
-            )
+            ).mapValues { schedulerInstrumentation.taskHandler(it) }
             SkipperSchedulerManager(
                 schedulerExecutionQueue.get(),
                 scheduler.get(),
