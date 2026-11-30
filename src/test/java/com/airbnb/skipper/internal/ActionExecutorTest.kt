@@ -790,8 +790,9 @@ class ActionExecutorTest {
 
     @Test
     fun testCancelledFutureEndsAsCancelled() {
-        // A cancel while the workflow waits on a returned future cancels that future. The wait ends as
-        // cancelled with no checkpoint, as for an interrupted synchronous action.
+        // A cancel while the workflow waits on a returned future ends the wait as cancelled with no
+        // checkpoint, as for an interrupted synchronous action. The action's own future is left alone,
+        // since others may hold it.
         val executionContext = newExecContext()
         whenever(mockClock.instant()).thenReturn(Instant.EPOCH)
         val recording = RecordingMetrics()
@@ -812,7 +813,7 @@ class ActionExecutorTest {
 
         val thrown = assertThrows(java.util.concurrent.ExecutionException::class.java) { waited.get(5, TimeUnit.SECONDS) }
         assertTrue(thrown.cause is WorkflowCancelledException, "was: ${thrown.cause}")
-        assertTrue(actions.later.isCancelled)
+        assertFalse(actions.later.isCancelled)
         assertEquals(0, executionContext.dirtyCheckpoints.size())
         assertEquals(0, executionContext.getActionIteration(DemoActions::class.java, "helloLater"))
         assertTrue(recording.incremented.contains("actionExecutor.inflightCancellationInterrupted"))
@@ -870,9 +871,9 @@ class ActionExecutorTest {
     }
 
     @Test
-    fun testFutureReturnedAfterTheInterruptIsNotCancelledAgain() {
-        // A cancel reaches an action once: the interrupt landed while the method ran, so the future it
-        // then returned is left to complete and is checkpointed.
+    fun testFutureReturnedAfterTheInterruptEndsAsCancelled() {
+        // The interrupt landed while the method ran and the method returned its future anyway. The wait
+        // ends as cancelled, as when the cancel arrives after the method returns.
         val executionContext = newExecContext()
         whenever(mockClock.instant()).thenReturn(Instant.EPOCH)
         blockStarted = CountDownLatch(1)
@@ -886,18 +887,20 @@ class ActionExecutorTest {
                 .executionContext(executionContext)
                 .retryStrategy(FixedRetryStrategy(Duration.ofSeconds(1), 1))
                 .build()
+        val recording = RecordingMetrics()
         val returned = CompletableFuture<CompletableFuture<*>>()
-        Thread { returned.complete(interruptGatedExecutor(metrics).executeAction(req) as CompletableFuture<*>) }.start()
+        Thread { returned.complete(interruptGatedExecutor(recording).executeAction(req) as CompletableFuture<*>) }.start()
         assertTrue(blockStarted.await(5, TimeUnit.SECONDS))
         assertTrue(inFlightActions.interrupt(executionContext.workflow.workflowId))
         val waited = returned.get(5, TimeUnit.SECONDS)
 
-        assertFalse(inFlightActions.interrupt(executionContext.workflow.workflowId))
-
+        val thrown = assertThrows(java.util.concurrent.ExecutionException::class.java) { waited.get(5, TimeUnit.SECONDS) }
+        assertTrue(thrown.cause is WorkflowCancelledException, "was: ${thrown.cause}")
         assertFalse(actions.later.isCancelled)
-        actions.later.complete("done")
-        assertEquals("done", waited.join())
-        assertEquals(1, executionContext.dirtyCheckpoints.size())
+        assertEquals(0, executionContext.dirtyCheckpoints.size())
+        assertTrue(recording.incremented.contains("actionExecutor.inflightCancellationInterrupted"))
+        assertFalse(recording.incremented.contains("actionExecutor.inflightCancellationIgnored"))
+        assertFalse(inFlightActions.interrupt(executionContext.workflow.workflowId))
     }
 
     private fun interruptGatedExecutor(metrics: Metrics) =

@@ -202,7 +202,7 @@ open class ActionExecutor
                         // Workflow.actions()
                         // proxy handler, so we pass user args directly here.
                         request.proxyMethod.isAccessible = true
-                        val result: Any?
+                        var result: Any?
                         if (SuspendSupport.isSuspendFunction(request.proxyMethod)) {
                             // Capture context for WITHIN-ACTION suspension: if the action's own suspend
                             // function suspends internally (e.g., calls .await() on a downstream
@@ -251,7 +251,22 @@ open class ActionExecutor
                                 } finally {
                                     interruptedByCancel = registration != null && inFlightActions.exit(registration)
                                 }
-                            if (interruptedByCancel) {
+                            val workflowId = request.executionContext.workflow.workflowId
+                            // The method returned, but its work goes on behind the future, so a cancel ends the wait on it instead.
+                            // Skip a compensable action: its work may still finish, and it must stay compensable.
+                            val source = result
+                            if (registration != null && !isCompensable && source is CompletableFuture<*>) {
+                                // The workflow waits on a plain future of its own, so a cancel never touches the action's future.
+                                // Register it before linking it to the action's future, so a cancel cannot slip in between.
+                                val wait = CompletableFuture<Any?>()
+                                futureRegistration = inFlightActions.enter(workflowId, wait)
+                                // The cancel reached the action while its method ran, so end the wait now.
+                                if (interruptedByCancel) inFlightActions.interrupt(workflowId)
+                                source.whenComplete { value, error ->
+                                    if (error != null) wait.completeExceptionally(error) else wait.complete(value)
+                                }
+                                result = wait
+                            } else if (interruptedByCancel) {
                                 // The cancel's interrupt arrived, but the action completed anyway.
                                 metrics
                                     .counter(
@@ -264,17 +279,8 @@ open class ActionExecutor
                                     "action {}#{} of cancelled workflow {} completed despite the interrupt",
                                     request.baseActionClass.simpleName,
                                     request.actionMethodName,
-                                    request.executionContext.workflow.workflowId,
+                                    workflowId,
                                 )
-                            }
-                            // The method returned, but its work goes on behind the future, so a cancel cancels the future instead.
-                            // Skip a compensable action: its work may still finish, and it must stay compensable.
-                            // Skip an action the cancel already interrupted: a cancel reaches each action only once.
-                            if (registration != null && !interruptedByCancel && !isCompensable &&
-                                result is CompletableFuture<*>
-                            ) {
-                                futureRegistration =
-                                    inFlightActions.enter(request.executionContext.workflow.workflowId, result)
                             }
                         }
                         if (result is CompletableFuture<*>) {

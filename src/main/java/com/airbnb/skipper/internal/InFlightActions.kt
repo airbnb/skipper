@@ -5,9 +5,9 @@ import java.util.concurrent.Future
 import javax.inject.Singleton
 
 /**
- * Per workflow id, the threads running actions and the futures those actions returned, so a cancel in
- * this process can stop them. Best effort: an action that never blocks, or swallows the interrupt, runs
- * to completion. A workflow can run several actions at once (a signal handler runs beside the workflow
+ * Per workflow id, the threads running actions and the futures a workflow is waiting on for an action's
+ * result, so a cancel in this process can interrupt or cancel them. Best effort: an action that never
+ * blocks, or swallows the interrupt, runs to completion. A workflow can run several actions at once (a signal handler runs beside the workflow
  * method), so each thread or future gets its own [Registration]. [exit] and [interrupt] update an entry
  * one at a time, so an interrupt never lands on a thread that has already left its action.
  */
@@ -26,10 +26,7 @@ class InFlightActions {
     /** Records the calling thread as running an action for [workflowId]. */
     fun enter(workflowId: String): Registration = add(Registration(workflowId, Thread.currentThread(), null))
 
-    /**
-     * Records [future] as the pending result of an action for [workflowId], so a cancel cancels it. Best
-     * effort: the workflow stops waiting, but the work behind the future keeps running unless it checks for the cancel.
-     */
+    /** Records [future] as what the workflow waits on for an action of [workflowId], so a cancel cancels it. */
     fun enter(
         workflowId: String,
         future: Future<*>,

@@ -2132,7 +2132,7 @@ abstract class BaseWorkflowIntegTest {
         @Test
         fun testCancelStopsTheWorkflowWaitingOnAReturnedFuture() {
             // The action's future never completes, so the workflow settles CANCELLED only if the cancel
-            // cancels that future. The next action never starts.
+            // ends its wait on that future. The future itself is not cancelled. The next action never starts.
             val pending = CompletableFuture<String>()
             SampleActions.pendingFuture = pending
             val workflow = workflowFactory<SampleWorkflow>(workflowId)
@@ -2147,7 +2147,7 @@ abstract class BaseWorkflowIntegTest {
             val thrown = assertThrows<Throwable> { future.get(10, TimeUnit.SECONDS) }
             val cause = if (thrown is java.util.concurrent.ExecutionException) thrown.cause else thrown
             assertThat(cause).isInstanceOf(CancelledWorkflow::class.java)
-            assertThat(pending.isCancelled).isTrue()
+            assertThat(pending.isCancelled).isFalse()
             helper.waitForWorkflowToReachStatus(WorkflowInstance.Status.CANCELLED)
             verify(testClient, never()).action("executeMethod")
         }
