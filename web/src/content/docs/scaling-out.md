@@ -31,8 +31,10 @@ the first members take one extra. Member *n* of *N* owns a contiguous half-open 
 `[start, end)`, and its scheduler fetches only ready tasks whose bucket falls in that range. With
 three members the ranges are `[0, 334)`, `[334, 667)` and `[667, 1000)`.
 
-MySQL applies the bucket predicate in SQL. SQLite reads a window of ready candidates, filters
-them by bucket in memory, and leases the survivors; the result is the same set of eligible tasks.
+MySQL and SQLite filter by bucket before limiting the fetch. SQLite stores the bucket for newly
+scheduled tasks and uses an index to find ready work in each range. After an upgrade, it still
+checks ready rows written without a bucket, including rows created by older instances during
+a rolling deploy.
 
 **Membership changes.** The list is recomputed before every fetch from a view refreshed once per
 heartbeat interval, so ranges follow the cluster:
@@ -122,8 +124,8 @@ fetching from the whole queue. The same data is available as JSON from `GET /ski
 The scheduler fetches ready tasks in batches of `scheduler_fetch_count` (default 5). It waits a
 second after a fetch that comes back with fewer than 5 tasks, and otherwise fetches again straight
 away. Each fetched task starts on its own thread, so on its own nothing stops an
-instance from taking on a large backlog all at once. Partitioning makes this more likely: once
-instances stop colliding, every fetch comes back full until the backlog is gone.
+instance from taking on a large backlog all at once. Partitioning makes this more likely: a worker
+can fill a fetch from ready tasks in its own range without competing for the rest of the queue.
 
 Set `schedulerMaxConcurrentTasks` to the number of tasks one instance can run at once without
 overloading itself or the services its workflows call:
