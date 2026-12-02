@@ -2137,7 +2137,7 @@ abstract class BaseWorkflowIntegTest {
             SampleActions.pendingFuture = pending
             val workflow = workflowFactory<SampleWorkflow>(workflowId)
             val future = workflow.workflowWithNeverCompletingFutureAction()
-            // Wait until the executor has registered the future: it chains onto the future only after that.
+            // Wait until the executor links its own wait to the action's future. It registers that wait for cancels first.
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
             while (pending.numberOfDependents == 0 && System.nanoTime() < deadline) Thread.sleep(10)
             assertThat(pending.numberOfDependents).isGreaterThan(0)

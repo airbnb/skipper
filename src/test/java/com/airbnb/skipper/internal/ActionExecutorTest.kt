@@ -816,7 +816,7 @@ class ActionExecutorTest {
         assertFalse(actions.later.isCancelled)
         assertEquals(0, executionContext.dirtyCheckpoints.size())
         assertEquals(0, executionContext.getActionIteration(DemoActions::class.java, "helloLater"))
-        assertTrue(recording.incremented.contains("actionExecutor.inflightCancellationInterrupted"))
+        assertEquals(1, recording.incremented.count { it == "actionExecutor.inflightCancellationInterrupted" })
         assertFalse(inFlightActions.interrupt(executionContext.workflow.workflowId))
     }
 
@@ -846,8 +846,8 @@ class ActionExecutorTest {
 
     @Test
     fun testFutureOfACompensableActionIsNotCancelled() {
-        // A compensable action's work may still finish after a cancel, so its future is left to complete
-        // and is checkpointed, which keeps it compensable.
+        // A compensable action's work may still finish after a cancel. Its future is left to complete and
+        // is checkpointed, so it can still be compensated.
         val executionContext = newExecContext()
         whenever(mockClock.instant()).thenReturn(Instant.EPOCH)
         val actions = actionMap[DemoActions::class.java] as DemoActions
@@ -898,7 +898,7 @@ class ActionExecutorTest {
         assertTrue(thrown.cause is WorkflowCancelledException, "was: ${thrown.cause}")
         assertFalse(actions.later.isCancelled)
         assertEquals(0, executionContext.dirtyCheckpoints.size())
-        assertTrue(recording.incremented.contains("actionExecutor.inflightCancellationInterrupted"))
+        assertEquals(1, recording.incremented.count { it == "actionExecutor.inflightCancellationInterrupted" })
         assertFalse(recording.incremented.contains("actionExecutor.inflightCancellationIgnored"))
         assertFalse(inFlightActions.interrupt(executionContext.workflow.workflowId))
     }

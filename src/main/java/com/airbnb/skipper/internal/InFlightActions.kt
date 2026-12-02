@@ -5,11 +5,12 @@ import java.util.concurrent.Future
 import javax.inject.Singleton
 
 /**
- * Per workflow id, the threads running actions and the futures a workflow is waiting on for an action's
+ * Tracks, per workflow id, the threads running actions and the futures a workflow waits on for an action's
  * result, so a cancel in this process can interrupt or cancel them. Best effort: an action that never
- * blocks, or swallows the interrupt, runs to completion. A workflow can run several actions at once (a signal handler runs beside the workflow
- * method), so each thread or future gets its own [Registration]. [exit] and [interrupt] update an entry
- * one at a time, so an interrupt never lands on a thread that has already left its action.
+ * blocks, or swallows the interrupt, runs to completion. A workflow can run several actions at once (a
+ * signal handler runs beside the workflow method), so each thread or future gets its own [Registration].
+ * [exit] and [interrupt] update an entry one at a time, so an interrupt never lands on a thread that has
+ * already left its action.
  */
 @Singleton
 class InFlightActions {
