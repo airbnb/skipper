@@ -53,6 +53,42 @@ response.</p>
 <span class="line"></span>
 <span class="line"><span style="color:#6A737D">// Cancel several non-terminal workflows</span></span>
 <span class="line"><span style="color:#E1E4E8">workflowsService.</span><span style="color:#B392F0">cancelWorkflows</span><span style="color:#E1E4E8">(List.</span><span style="color:#B392F0">of</span><span style="color:#E1E4E8">(</span><span style="color:#9ECBFF">"wf-3"</span><span style="color:#E1E4E8">, </span><span style="color:#9ECBFF">"wf-4"</span><span style="color:#E1E4E8">), </span><span style="color:#9ECBFF">"Cleaning up"</span><span style="color:#E1E4E8">);</span></span></code></pre>
+<h2 id="re-running-a-workflow-for-the-same-key">Re-running a workflow for the same key</h2>
+<p>A workflow id is never reused, so running the same job twice, such as reindexing the same customer,
+needs a new id. <code>WorkflowsService</code> names the runs after a key you choose: <code>key</code>, <code>key_r2</code>, <code>key_r3</code>,
+and so on. Every run keeps its own history.</p>
+<p><code>nextRunId</code> returns the id for the next run, or empty while the latest run is not finished. A run is
+finished once it has completed, timed out, or finished compensating. A failed run is finished too,
+unless Skipper is about to compensate it. A cancelled run is finished too, unless its workflow
+method sets <code>compensateOnCancel</code>. For that run <code>nextRunId</code> throws, because <code>WorkflowsService</code> cannot
+tell whether it will still compensate. It keeps throwing for as long as that run stays cancelled.</p>
+<pre class="astro-code github-dark" style="background-color:#24292e;color:#e1e4e8; overflow-x: auto;" tabindex="0" data-language="kotlin"><code><span class="line"><span style="color:#F97583">val</span><span style="color:#E1E4E8"> key </span><span style="color:#F97583">=</span><span style="color:#9ECBFF"> "reindex-${customer.id}"</span></span>
+<span class="line"><span style="color:#F97583">val</span><span style="color:#E1E4E8"> nextId </span><span style="color:#F97583">=</span><span style="color:#E1E4E8"> workflowsService.</span><span style="color:#B392F0">nextRunId</span><span style="color:#E1E4E8">(key)</span></span>
+<span class="line"><span style="color:#F97583">if</span><span style="color:#E1E4E8"> (nextId.isPresent) {</span></span>
+<span class="line"><span style="color:#E1E4E8">    workflowFactory.</span><span style="color:#B392F0">builder</span><span style="color:#E1E4E8">(ReindexWorkflow::</span><span style="color:#B392F0">class</span><span style="color:#E1E4E8">.java, nextId.</span><span style="color:#B392F0">get</span><span style="color:#E1E4E8">()).</span><span style="color:#B392F0">runAsync</span><span style="color:#E1E4E8">().</span><span style="color:#B392F0">build</span><span style="color:#E1E4E8">().</span><span style="color:#B392F0">reindex</span><span style="color:#E1E4E8">(customer)</span></span>
+<span class="line"><span style="color:#E1E4E8">} </span><span style="color:#F97583">else</span><span style="color:#E1E4E8"> {</span></span>
+<span class="line"><span style="color:#F97583">    val</span><span style="color:#E1E4E8"> live </span><span style="color:#F97583">=</span><span style="color:#E1E4E8"> workflowsService.</span><span style="color:#B392F0">findLatestRun</span><span style="color:#E1E4E8">(key).</span><span style="color:#B392F0">get</span><span style="color:#E1E4E8">()</span></span>
+<span class="line"><span style="color:#B392F0">    println</span><span style="color:#E1E4E8">(</span><span style="color:#9ECBFF">"${live.id} is still ${live.status}"</span><span style="color:#E1E4E8">)</span></span>
+<span class="line"><span style="color:#E1E4E8">}</span></span></code></pre>
+<pre class="astro-code github-dark" style="background-color:#24292e;color:#e1e4e8; overflow-x: auto;" tabindex="0" data-language="java"><code><span class="line"><span style="color:#E1E4E8">String key </span><span style="color:#F97583">=</span><span style="color:#9ECBFF"> "reindex-"</span><span style="color:#F97583"> +</span><span style="color:#E1E4E8"> customer.</span><span style="color:#B392F0">getId</span><span style="color:#E1E4E8">();</span></span>
+<span class="line"><span style="color:#E1E4E8">Optional&#x3C;</span><span style="color:#F97583">String</span><span style="color:#E1E4E8">> nextId </span><span style="color:#F97583">=</span><span style="color:#E1E4E8"> workflowsService.</span><span style="color:#B392F0">nextRunId</span><span style="color:#E1E4E8">(key);</span></span>
+<span class="line"><span style="color:#F97583">if</span><span style="color:#E1E4E8"> (nextId.</span><span style="color:#B392F0">isPresent</span><span style="color:#E1E4E8">()) {</span></span>
+<span class="line"><span style="color:#E1E4E8">    workflowFactory.</span><span style="color:#B392F0">builder</span><span style="color:#E1E4E8">(ReindexWorkflow.class, nextId.</span><span style="color:#B392F0">get</span><span style="color:#E1E4E8">()).</span><span style="color:#B392F0">runAsync</span><span style="color:#E1E4E8">().</span><span style="color:#B392F0">build</span><span style="color:#E1E4E8">().</span><span style="color:#B392F0">reindex</span><span style="color:#E1E4E8">(customer);</span></span>
+<span class="line"><span style="color:#E1E4E8">} </span><span style="color:#F97583">else</span><span style="color:#E1E4E8"> {</span></span>
+<span class="line"><span style="color:#E1E4E8">    WorkflowInstanceView live </span><span style="color:#F97583">=</span><span style="color:#E1E4E8"> workflowsService.</span><span style="color:#B392F0">findLatestRun</span><span style="color:#E1E4E8">(key).</span><span style="color:#B392F0">get</span><span style="color:#E1E4E8">();</span></span>
+<span class="line"><span style="color:#E1E4E8">    System.out.</span><span style="color:#B392F0">println</span><span style="color:#E1E4E8">(live.</span><span style="color:#B392F0">getId</span><span style="color:#E1E4E8">() </span><span style="color:#F97583">+</span><span style="color:#9ECBFF"> " is still "</span><span style="color:#F97583"> +</span><span style="color:#E1E4E8"> live.</span><span style="color:#B392F0">getStatus</span><span style="color:#E1E4E8">());</span></span>
+<span class="line"><span style="color:#E1E4E8">}</span></span></code></pre>
+<p>Start the run as soon as you get the id. If two callers start at once, they get the same id and
+start one run between them. The second caller joins the first run, and its own input is ignored.</p>
+<p>A cancel does not stop an execution that is already running, so a cancelled run may still run
+actions after <code>nextRunId</code> returns. A run parked in <code>RETRIES_EXHAUSTED</code> or <code>COMPENSATION_ERROR</code> blocks
+the next run until an operator resolves it, for example with <code>reExecuteWorkflows</code>.</p>
+<p>Use one key for one workflow class, and do not end a key in <code>_r</code> followed by a number. Otherwise two
+keys can end up with the same run ids. Finding the latest run reads every run of the key, so it suits
+keys with a handful of runs. Deleting a run hides every later run from the lookup, so delete only the
+latest run. Deleting the latest run makes <code>nextRunId</code> return its id again, so delete it only once
+its execution has stopped. Cancelling it is not enough. Reviving an older run with <code>resetWorkflowsFromError</code> or <code>rewindWorkflow</code> gives the key two
+live runs, so revive only the latest run.</p>
 <h2 id="rewinding-a-workflow">Rewinding a workflow</h2>
 <p>For incident recovery, <code>rewindWorkflow</code> resets a workflow to a chosen checkpoint (the
 “pivot”) and replays from there — even if the workflow is already in a terminal state. It
