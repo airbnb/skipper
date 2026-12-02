@@ -195,7 +195,10 @@ workflow classes like any other queue until those tasks have run. Fair share nee
 deploying the version that has it. Instances still on the previous version keep working against
 the migrated table, and their tasks go to the `default` queue.
 
-The `fair_share_fetch` feature key turns fair share off and goes back to the random sample. It
+Fair share is behind the `fair_share_fetch` feature key. The built-in feature gate has it on. If
+your service supplies its own `FeatureGate`, fair share is on only once that gate answers true for
+`fair_share_fetch`; until then fetches are the random sample and `schedulerQueueWeights` has no
+effect. Turning the key off goes back to the random sample. It
 only changes how tasks are fetched: this version reads and writes the `queue_name` column whatever
 the key says, so against a MySQL database without the migration no task can be scheduled or
 fetched, and the key does not help. The way out is to apply the migration or go back to the

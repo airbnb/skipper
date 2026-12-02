@@ -63,6 +63,10 @@ interface FeatureGate {
          * queue, so that a workflow class with a huge backlog cannot keep the tasks of the others from
          * being fetched. See [SkipperConfig.schedulerQueueWeights]. Turning it off goes back to one
          * random sample of everything that is ready.
+         *
+         * Like the other keys it is on only where the gate answers true. [InMemoryFeatureGate] does by
+         * default. A host gate that answers false for keys it has not been told about must enable
+         * `fair_share_fetch`; until it does, fetches are the random sample and the weights do nothing.
          */
         FAIR_SHARE_FETCH("fair_share_fetch"),
 

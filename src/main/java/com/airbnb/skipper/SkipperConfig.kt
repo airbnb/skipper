@@ -109,6 +109,9 @@ class SkipperConfig(
      * are more such classes than tasks in a fetch, the fetch picks among them at random, by weight.
      * A class with nothing ready takes no share, and what it leaves goes to the others.
      *
+     * The weights only apply while `FeatureGate.Keys.FAIR_SHARE_FETCH` is on. The default feature
+     * gate has it on; a custom [featureGate] has to enable it.
+     *
      * This only shapes what is fetched from the persistent scheduler. Workflows started in this
      * process still run in memory straight away, as before.
      */
