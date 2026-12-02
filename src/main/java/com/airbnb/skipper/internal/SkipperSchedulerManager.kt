@@ -20,6 +20,7 @@ import com.airbnb.skipper.internal.scheduler.LeaseRenewalManager
 import com.airbnb.skipper.internal.scheduler.ScheduleRequest
 import com.airbnb.skipper.internal.scheduler.Scheduler
 import com.airbnb.skipper.internal.scheduler.SchedulerExecutionQueue
+import com.airbnb.skipper.internal.scheduler.SchedulerInstrumentation
 import com.airbnb.skipper.internal.scheduler.Task
 import com.airbnb.skipper.internal.scheduler.TaskHandler
 import com.google.common.annotations.VisibleForTesting
@@ -82,6 +83,8 @@ class SkipperSchedulerManager
         @param:Named(SCHEDULER_MAX_CONCURRENT_TASKS) private val maxConcurrentTasks: Int = NO_LIMIT,
         /** The weight of each fair-share queue by name, see `SkipperConfig.schedulerQueueWeights`. */
         queueWeights: kotlin.collections.Map<String, Int> = emptyMap(),
+        /** For Skipper's own test harness, which records each fetch; see [SchedulerInstrumentation]. */
+        private val instrumentation: SchedulerInstrumentation = SchedulerInstrumentation.None,
     ) {
         private val fairShareFetcher = FairShareFetcher(scheduler, queueWeights)
 
@@ -294,7 +297,9 @@ class SkipperSchedulerManager
          */
         @VisibleForTesting
         internal fun fetchTasksWithOptionalPartitioning(fetchSize: Int): List<Task<Any>> =
-            fetchWithOptionalPartitioning { partition -> fetchBatch(fetchSize, partition) }
+            fetchWithOptionalPartitioning { partition ->
+                instrumentation.fetchRound(fetchSize) { fetchBatch(fetchSize, partition) }
+            }
 
         /**
          * Runs [fetch] with this member's partition, or with none when partitioning is off, cluster

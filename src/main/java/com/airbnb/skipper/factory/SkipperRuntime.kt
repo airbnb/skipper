@@ -412,6 +412,7 @@ class SkipperRuntime
                 inFlightCancelWatcher.get(),
                 config.schedulerMaxConcurrentTasks,
                 config.schedulerQueueWeights,
+                schedulerInstrumentation,
             )
         }
     }
