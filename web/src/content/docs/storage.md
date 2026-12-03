@@ -132,13 +132,14 @@ existing column, not only the table default. Afterwards, `information_schema.COL
 
 If your service runs Flyway when it starts, as Spring Boot does and as the Dropwizard example does,
 the first instance of the new version runs `V8` as it boots. In a rolling deploy, older instances
-are still writing at that moment. Run `V8` yourself before you deploy the new version, at a time you
-choose.
+are still writing at that moment, and `V8` blocks their writes while it copies each table. Run `V8`
+yourself before you deploy the new version, at a time you choose.
 
 After `V8`, a lookup must use the same case as the stored id: `Order-1` no longer finds `order-1`.
-Instances on the older version keep working on the converted tables. `V8` is one-way, though. Once
-the tables hold two ids that differ only in case, or any 4-byte character, converting them back to
-`utf8` fails on duplicate keys or loses data.
+
+Instances still running the older version keep working on the converted tables. Undoing `V8` is not
+safe. Once the tables hold ids that differ only in case, converting them back to `utf8` fails on
+duplicate keys. Once they hold any 4-byte character, converting them back loses data.
 
 ### Running multiple instances
 

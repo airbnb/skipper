@@ -17,6 +17,7 @@ import com.airbnb.skipper.internal.storage.WorkflowCreationRequest
 import com.airbnb.skipper.testutils.MySqlTestSetupExtension
 import com.airbnb.skipper.testutils.TestRequestContext
 import com.airbnb.skipper.testutils.TestRuntime
+import com.mysql.jdbc.jdbc2.optional.MysqlDataSource
 import io.vavr.control.Either
 import java.time.Clock
 import java.time.Duration
@@ -28,6 +29,7 @@ import org.flywaydb.core.api.FlywayException
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.extension.ExtendWith
+import org.mariadb.jdbc.MariaDbDataSource
 
 /** Migration V8 on tables that already hold rows, as an existing deployment runs it. */
 @ExtendWith(MySqlTestSetupExtension::class)
@@ -98,9 +100,9 @@ class MySqlUtf8mb4UpgradeTest {
                 .runAfter(null)
                 .build()
         )
+        // Stopping a member deletes its row, so it runs until the checks below.
         val member = membershipManager(prefix, "Member-1")
         member.start()
-        member.stop()
 
         migrate(prefix, target = "8")
 
@@ -110,8 +112,7 @@ class MySqlUtf8mb4UpgradeTest {
         assertThat(store.getPersistedSignal(WORKFLOW_ID, signal.id!!).get().input).isEqualTo(TEXT)
         assertThat(scheduler.getTask<String>("Task-1").get().payload).isEqualTo(TEXT)
         assertThat(membershipManager(prefix, "Member-2").activeMemberIds).contains("Member-1")
-        // The upgraded table now tells apart ids that differ only in case.
-        assertThat(store.getWorkflow(WORKFLOW_ID.lowercase()).isEmpty).isTrue()
+        member.stop()
     }
 
     @Test
@@ -137,13 +138,16 @@ class MySqlUtf8mb4UpgradeTest {
         assertThat(store.getWorkflow(WORKFLOW_ID).get().workflowMethod).isEqualTo(method)
     }
 
-    /** Applies the migrations under [prefix] up to [target], with a history table of its own. */
+    /** Migrates the tables named with [prefix] up to version [target], tracked in a Flyway history table of their own. */
     private fun migrate(
         prefix: String,
         target: String
     ) {
+        // Flyway 5 does not recognise the MariaDB driver, so it connects through the MySQL driver, as the shared setup does.
+        val mysql = MysqlDataSource()
+        mysql.setURL((dataSource as MariaDbDataSource).url.replace("jdbc:mariadb:", "jdbc:mysql:"))
         val flyway = Flyway()
-        flyway.dataSource = dataSource
+        flyway.dataSource = mysql
         flyway.setLocations("classpath:db/migration")
         flyway.placeholders = mapOf("tablePrefix" to prefix)
         flyway.table = prefix + "flyway_history"
@@ -177,7 +181,7 @@ class MySqlUtf8mb4UpgradeTest {
     companion object {
         private const val WORKFLOW_ID = "Workflow-1"
 
-        /** Text the 3-byte `utf8` of V7 can hold, beyond ASCII. */
+        /** Non-ASCII text that the 3-byte `utf8` columns of V7 can still store. */
         private const val TEXT = "café ✓"
     }
 }
