@@ -7,4 +7,4 @@ CREATE TABLE `${tablePrefix}cluster_members` (
   `updated_at` datetime(3) NOT NULL,
   PRIMARY KEY (`owner`, `cluster_name`, `member_id`),
   INDEX `${tablePrefix}cluster_member_index_by_cluster_and_heartbeat` (`owner`, `cluster_name`, `last_heartbeat_at`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;

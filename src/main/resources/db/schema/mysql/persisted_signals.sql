@@ -11,4 +11,4 @@ CREATE TABLE `${tablePrefix}persisted_signals` (
   `updated_at` datetime(3) NOT NULL,
   PRIMARY KEY (`id`),
   INDEX `${tablePrefix}persisted_signal_index_by_workflow_id` (`owner`, `workflow_id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
