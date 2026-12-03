@@ -132,7 +132,7 @@ class MySqlUtf8mb4UpgradeTest {
                 .build()
         )
 
-        // The test server runs in strict SQL mode by default, so V8 fails here rather than cutting the name.
+        // This connection runs in strict SQL mode, so V8 fails here rather than cutting the name.
         val failure = assertThrows<FlywayException> { migrate(prefix, target = "8") }
         // The server's error quotes the column as 'workflow_method'; the SQL that Flyway echoes uses backticks.
         assertThat(failure).hasStackTraceContaining("column 'workflow_method'")
