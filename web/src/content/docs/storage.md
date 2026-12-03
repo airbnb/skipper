@@ -137,9 +137,10 @@ yourself before you deploy the new version, at a time you choose.
 
 After `V8`, a lookup must use the same case as the stored id: `Order-1` no longer finds `order-1`.
 
-Instances still running the older version keep working on the converted tables. Undoing `V8` is not
-safe. Once the tables hold ids that differ only in case, converting them back to `utf8` fails on
-duplicate keys. Once they hold any 4-byte character, converting them back loses data.
+If you roll back to the older version, leave the tables as they are: older instances keep working on
+the converted tables. Undoing `V8` is not safe. Once the tables hold ids that differ only in case,
+converting them back to `utf8` fails on duplicate keys. Once they hold any 4-byte character,
+converting them back fails or loses data.
 
 ### Running multiple instances
 

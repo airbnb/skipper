@@ -134,7 +134,7 @@ class MySqlUtf8mb4UpgradeTest {
 
         // The test server runs in strict SQL mode by default, so V8 fails here rather than cutting the name.
         val failure = assertThrows<FlywayException> { migrate(prefix, target = "8") }
-        // MySQL's own message, unlike the SQL Flyway echoes, quotes the column it could not shrink.
+        // The server's error quotes the column as 'workflow_method'; the SQL that Flyway echoes uses backticks.
         assertThat(failure).hasStackTraceContaining("column 'workflow_method'")
 
         assertThat(store.getWorkflow(WORKFLOW_ID).get().workflowMethod).isEqualTo(method)
@@ -145,7 +145,7 @@ class MySqlUtf8mb4UpgradeTest {
         prefix: String,
         target: String
     ) {
-        // Flyway 5 does not recognise the MariaDB driver, so it connects through the MySQL driver, as the shared setup does.
+        // Flyway 5 does not recognise the MariaDB driver, so this connects through the MySQL driver, as MySqlTestSetupExtension does.
         val mysql = MysqlDataSource()
         mysql.setURL((dataSource as MariaDbDataSource).url.replace("jdbc:mariadb:", "jdbc:mysql:"))
         val flyway = Flyway()
@@ -153,6 +153,9 @@ class MySqlUtf8mb4UpgradeTest {
         flyway.setLocations("classpath:db/migration")
         flyway.placeholders = mapOf("tablePrefix" to prefix)
         flyway.table = prefix + "flyway_history"
+        // The schema already holds the shared tables, so the new history starts at version 0 and V1 onwards still run.
+        flyway.isBaselineOnMigrate = true
+        flyway.setBaselineVersionAsString("0")
         flyway.setTargetAsString(target)
         flyway.migrate()
     }
