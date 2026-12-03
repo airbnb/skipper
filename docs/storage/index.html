@@ -67,6 +67,28 @@ after all the migrations, with the table prefix written as <code>${tablePrefix}<
 files. It leaves out <code>schema_migrations</code>, which only records which migrations ran. When you
 upgrade Skipper, read the release’s new migrations before you give your tool the new files. Your
 tool can work out added columns and indexes, but not a rename or a change to existing data.</p>
+<h3 id="character-set">Character set</h3>
+<p>Skipper’s tables use <code>utf8mb4</code> with the <code>utf8mb4_bin</code> collation. Text may hold any Unicode
+character, and ids that differ only in case are different ids. This needs MySQL 5.7.9 or later (or
+MariaDB 10.2 or later) with the default <code>DYNAMIC</code> row format. Your connection’s character set must
+also be <code>utf8mb4</code>, set on your JDBC URL or connection pool.</p>
+<p>Tables created before migration <code>V8</code> used 3-byte <code>utf8</code>. <code>V8</code> converts every text column and
+shortens <code>workflow_method</code> to 191 characters. Before you run it, check that
+<code>SELECT MAX(CHAR_LENGTH(workflow_method))</code> on your <code>workflow_instances</code> table returns 191 or less.
+Run it in strict SQL mode, so a longer method name stops the migration instead of being cut. Each
+statement copies its whole table and blocks writes while it runs, so apply it in a quiet window or
+with an online schema-change tool. If your own tool applies the schema, it must convert each
+existing column, not only the table default. Afterwards, <code>information_schema.COLUMNS</code> should show
+<code>utf8mb4_bin</code> for every text column of Skipper’s tables.</p>
+<p>If your service runs Flyway when it starts, as Spring Boot does and as the Dropwizard example does,
+the first instance of the new version runs <code>V8</code> as it boots. In a rolling deploy, older instances
+are still writing at that moment, and <code>V8</code> blocks their writes while it copies each table. Run <code>V8</code>
+yourself before you deploy the new version, at a time you choose.</p>
+<p>After <code>V8</code>, a lookup must use the same case as the stored id: <code>Order-1</code> no longer finds <code>order-1</code>.</p>
+<p>If you roll back to the older version, leave the tables as they are: older instances keep working on
+the converted tables. Undoing <code>V8</code> is not safe. Once the tables hold ids that differ only in case,
+converting them back to <code>utf8</code> fails on duplicate keys. Once they hold any 4-byte character,
+converting them back fails in strict SQL mode and loses those characters otherwise.</p>
 <h3 id="running-multiple-instances">Running multiple instances</h3>
 <p>Several instances of your service can share one MySQL database. Leases keep any task from being
 processed twice, but by default every instance polls the whole scheduler queue and they compete
