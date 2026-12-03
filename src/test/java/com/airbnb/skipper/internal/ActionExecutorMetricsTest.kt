@@ -6,9 +6,12 @@ import com.airbnb.skipper.ContextPropagator
 import com.airbnb.skipper.EventPublisher
 import com.airbnb.skipper.Execute
 import com.airbnb.skipper.ExecutionMetricsCollector
+import com.airbnb.skipper.FeatureGate
 import com.airbnb.skipper.FixedRetryStrategy
+import com.airbnb.skipper.InMemoryFeatureGate
 import com.airbnb.skipper.NoOpMetrics
 import com.airbnb.skipper.NonRetryableError
+import com.airbnb.skipper.WorkflowCancelledException
 import com.airbnb.skipper.internal.storage.WorkflowStore
 import com.airbnb.skipper.metrics.SkipperCounter
 import com.airbnb.skipper.metrics.SkipperTimer
@@ -38,8 +41,10 @@ import org.mockito.Mockito.`when`
  */
 class ActionExecutorMetricsTest {
     private val metrics = TaggedMetrics()
+    private val inFlightActions = InFlightActions()
     private lateinit var mockClock: Clock
     private lateinit var actionExecutor: ActionExecutor
+    private lateinit var cancellingExecutor: ActionExecutor
     private lateinit var executionContext: ExecutionContext
 
     @BeforeEach
@@ -50,7 +55,8 @@ class ActionExecutorMetricsTest {
         val tracer = mock(Tracer::class.java)
         `when`(collector.createActionSpan(org.mockito.ArgumentMatchers.any())).thenReturn(mock(Span::class.java))
         `when`(tracer.activateSpan(org.mockito.ArgumentMatchers.any())).thenReturn(mock(Scope::class.java))
-        actionExecutor =
+
+        fun executor(featureGate: FeatureGate?) =
             ActionExecutor(
                 mock(WorkflowStore::class.java),
                 CheckpointMode.EVENTUAL_CHECKPOINT,
@@ -60,9 +66,12 @@ class ActionExecutorMetricsTest {
                 collector,
                 tracer,
                 ContextPropagator.NOOP,
-                null,
-                InFlightActions(),
+                featureGate,
+                inFlightActions,
             )
+        actionExecutor = executor(null)
+        cancellingExecutor =
+            executor(InMemoryFeatureGate(mapOf(FeatureGate.Keys.INFLIGHT_CANCELLATION_INTERRUPT to true)))
     }
 
     open class DemoActions : Actions() {
@@ -163,6 +172,19 @@ class ActionExecutorMetricsTest {
     }
 
     @Test
+    fun `a cancel that ends the wait on a future is timed once and not counted as a result`() {
+        // Like an interrupted synchronous action, the run ends as cancelled, so it counts as neither a success nor an error.
+        val actions = DemoActions()
+        val future = execute("greetLater", actions, cancellingExecutor) as CompletableFuture<*>
+
+        assertThat(inFlightActions.interrupt(executionContext.workflow.workflowId)).isTrue()
+
+        assertThatThrownBy { future.get(5, TimeUnit.SECONDS) }.hasCauseInstanceOf(WorkflowCancelledException::class.java)
+        assertThat(metrics.results()).isEmpty()
+        assertThat(metrics.timerStops()).isEqualTo(1)
+    }
+
+    @Test
     fun `a metrics failure does not lose the checkpoint or the result of a successful async action`() {
         metrics.failing = true
         val actions = DemoActions()
@@ -235,7 +257,8 @@ class ActionExecutorMetricsTest {
 
     private fun execute(
         methodName: String,
-        actions: DemoActions = DemoActions()
+        actions: DemoActions = DemoActions(),
+        executor: ActionExecutor = actionExecutor,
     ): Any? {
         val method = DemoActions::class.java.declaredMethods.first { it.name == methodName }
         executionContext =
@@ -245,7 +268,7 @@ class ActionExecutorMetricsTest {
                 .clock(mockClock)
                 .executorService(Executors.newSingleThreadExecutor())
                 .build()
-        return actionExecutor.executeAction(
+        return executor.executeAction(
             ActionExecutor.ExecuteActionRequest
                 .builder()
                 .actionObject(actions)

@@ -1,4 +1,4 @@
--- SQLite-dialect counterpart of db/migration/V8__add_scheduler_task_queue.sql.
+-- SQLite-dialect counterpart of db/migration/V9__add_scheduler_task_queue.sql.
 --
 -- The fair-share queue of each scheduler task, and the index the per-queue fetch reads. Rows
 -- written before this migration land in the 'default' queue.

@@ -191,7 +191,7 @@ until a slot frees up, and that slot is then shared out by the next fetch.
 
 Tasks written before the upgrade are all in one queue named `default`, which shares with the
 workflow classes like any other queue until those tasks have run. Fair share needs the
-`V8__add_scheduler_task_queue` MySQL migration (see [Storage](/docs/storage/)); apply it before
+`V9__add_scheduler_task_queue` MySQL migration (see [Storage](/docs/storage/)); apply it before
 deploying the version that has it. Instances still on the previous version keep working against
 the migrated table, and their tasks go to the `default` queue.
 

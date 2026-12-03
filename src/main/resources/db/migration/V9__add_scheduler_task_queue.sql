@@ -10,4 +10,4 @@ ALTER TABLE `${tablePrefix}scheduler_tasks`
   ADD INDEX `${tablePrefix}scheduler_task_index_by_owner_and_queue` (`owner`, `queue_name`, `status`, `run_after`);
 -- DDL ENDS HERE. STOP COPYING.
 -- Update the schema migrations table to record this migration
-INSERT INTO `${tablePrefix}schema_migrations` (`migration_id`, `created_at`) VALUES (8, NOW());
+INSERT INTO `${tablePrefix}schema_migrations` (`migration_id`, `created_at`) VALUES (9, NOW());

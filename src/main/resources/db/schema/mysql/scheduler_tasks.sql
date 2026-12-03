@@ -17,4 +17,4 @@ CREATE TABLE `${tablePrefix}scheduler_tasks` (
   PRIMARY KEY (`owner`, `task_id`),
   INDEX `${tablePrefix}scheduler_task_index_by_owner_and_status` (`owner`, `status`, `run_after`),
   INDEX `${tablePrefix}scheduler_task_index_by_owner_and_queue` (`owner`, `queue_name`, `status`, `run_after`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;

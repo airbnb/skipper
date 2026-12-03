@@ -150,6 +150,31 @@ abstract class BaseWorkflowStoreTest {
     }
 
     @Test
+    fun idsDifferingOnlyInCaseAreDistinctAndFourByteTextRoundTrips() {
+        fun create(
+            id: String,
+            input: TestInput
+        ) = workflowStore().createWorkflow(
+            WorkflowCreationRequest.builder()
+                .workflowClass(Workflow::class.java)
+                .workflowId(id)
+                .workflowMethod("test-method")
+                .input(input)
+                .requestContext(REQUEST_CONTEXT)
+                .extraRequestData(EXTRA_REQUEST_DATA)
+                .build()
+        )
+        val lower = TestInput("lower 🚀", 1)
+        val upper = TestInput("UPPER 🚀", 2)
+
+        create("case-id", lower)
+        create("CASE-ID", upper)
+
+        assertEquals(lower, workflowStore().getWorkflow("case-id").get().input)
+        assertEquals(upper, workflowStore().getWorkflow("CASE-ID").get().input)
+    }
+
+    @Test
     fun testCreateAndGetWorkflowInstanceWithParentWorkflowId() {
         // Arrange
         val parentWorkflowId = "parent-id"
