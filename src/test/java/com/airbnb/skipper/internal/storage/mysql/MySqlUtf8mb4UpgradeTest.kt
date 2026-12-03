@@ -134,7 +134,8 @@ class MySqlUtf8mb4UpgradeTest {
 
         // The test server runs in strict SQL mode by default, so V8 fails here rather than cutting the name.
         val failure = assertThrows<FlywayException> { migrate(prefix, target = "8") }
-        assertThat(failure).hasStackTraceContaining("workflow_method")
+        // MySQL's own message, unlike the SQL Flyway echoes, quotes the column it could not shrink.
+        assertThat(failure).hasStackTraceContaining("column 'workflow_method'")
 
         assertThat(store.getWorkflow(WORKFLOW_ID).get().workflowMethod).isEqualTo(method)
     }
