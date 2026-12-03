@@ -62,6 +62,11 @@ class MySqlScheduler
         // every SQL literal below interpolates this instead of hard-coding a fixed table name.
         private val schedulerTasksTable: String = tablePrefix + "scheduler_tasks"
 
+        // Tells TiDB to use the (owner, status, run_after) index; MySQL and MariaDB skip it. Without it
+        // TiDB can misjudge how many rows match and scan all of the owner's tasks on each fetch.
+        private val fetchIndexHint: String =
+            "/*+ USE_INDEX($schedulerTasksTable, ${tablePrefix}scheduler_task_index_by_owner_and_status) */"
+
         override fun <T> schedule(request: ScheduleRequest<T>): Task<T> =
             transactionManager.executeInsert { conn ->
                 val existingTask: Option<Task<T>> = getTaskForUpdate(request.id)
@@ -209,7 +214,7 @@ class MySqlScheduler
         override fun <T> fetch(limit: Int): VavrList<Task<T>> {
             try {
                 val querySql =
-                    "SELECT * FROM $schedulerTasksTable " +
+                    "SELECT $fetchIndexHint * FROM $schedulerTasksTable " +
                         "WHERE owner = ? AND status IN (?, ?) AND run_after <= ? " +
                         "ORDER BY rand() LIMIT ?"
                 val updateSql =
@@ -292,7 +297,7 @@ class MySqlScheduler
                 // CRC32(CONVERT(task_id USING utf8mb4)) % 1000 converts task_id to bucket number
                 val bucketSize = BucketPartitioner.TOTAL_BUCKETS.toString()
                 val querySql =
-                    "SELECT * FROM $schedulerTasksTable " +
+                    "SELECT $fetchIndexHint * FROM $schedulerTasksTable " +
                         "WHERE owner = ? AND status IN (?, ?) AND run_after <= ? " +
                         "AND CRC32(CONVERT(task_id USING utf8mb4)) % " +
                         bucketSize +
