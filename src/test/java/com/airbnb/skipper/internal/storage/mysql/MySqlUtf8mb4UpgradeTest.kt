@@ -8,7 +8,6 @@ import com.airbnb.skipper.internal.TestUtils
 import com.airbnb.skipper.internal.api.ActionCheckpoint
 import com.airbnb.skipper.internal.api.PersistedSignal
 import com.airbnb.skipper.internal.cluster.jdbc.JdbcClusterMembershipManager
-import com.airbnb.skipper.internal.scheduler.ScheduleRequest
 import com.airbnb.skipper.internal.scheduler.Task
 import com.airbnb.skipper.internal.scheduler.mysql.MySqlScheduler
 import com.airbnb.skipper.internal.storage.JdbcTransactionManager
@@ -19,6 +18,7 @@ import com.airbnb.skipper.testutils.TestRequestContext
 import com.airbnb.skipper.testutils.TestRuntime
 import com.mysql.jdbc.jdbc2.optional.MysqlDataSource
 import io.vavr.control.Either
+import java.sql.Timestamp
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -91,26 +91,20 @@ class MySqlUtf8mb4UpgradeTest {
                     TestRequestContext.builder().userId("User-1").build()
                 )
             )
-        scheduler.schedule(
-            ScheduleRequest.builder<String>()
-                .id("Task-1")
-                .payload(TEXT)
-                .type(Task.Type.WORKFLOW)
-                .dedupToken("Task-1")
-                .runAfter(null)
-                .build()
-        )
+        insertTaskAsWrittenBeforeV9(prefix, deps, "Task-1", TEXT)
         // Stopping a member deletes its row, so it runs until the checks below.
         val member = membershipManager(prefix, "Member-1")
         member.start()
 
-        migrate(prefix, target = "8")
+        // V9 follows V8 here because this version's scheduler reads the queue column V9 adds.
+        migrate(prefix, target = "9")
 
         assertThat(store.getWorkflow(WORKFLOW_ID).get().input).isEqualTo(TEXT)
         assertThat(store.getActionCheckpoints(WORKFLOW_ID).single().result.get()).isEqualTo(TEXT)
         assertThat(store.getTimer(WORKFLOW_ID, "Timer-1").isDefined).isTrue()
         assertThat(store.getPersistedSignal(WORKFLOW_ID, signal.id!!).get().input).isEqualTo(TEXT)
         assertThat(scheduler.getTask<String>("Task-1").get().payload).isEqualTo(TEXT)
+        assertThat(scheduler.getTask<String>("Task-1").get().queue).isEqualTo(Task.DEFAULT_QUEUE)
         assertThat(membershipManager(prefix, "Member-2").activeMemberIds).contains("Member-1")
         member.stop()
     }
@@ -138,6 +132,42 @@ class MySqlUtf8mb4UpgradeTest {
         assertThat(failure).hasStackTraceContaining("column 'workflow_method'")
 
         assertThat(store.getWorkflow(WORKFLOW_ID).get().workflowMethod).isEqualTo(method)
+    }
+
+    /**
+     * Writes a ready task the way a version from before V9 did: with no queue column to fill. This
+     * version's scheduler names that column in its insert, so it cannot write to the older table.
+     */
+    private fun insertTaskAsWrittenBeforeV9(
+        prefix: String,
+        deps: TestRuntime,
+        taskId: String,
+        payload: String
+    ) {
+        val sql =
+            "INSERT INTO ${prefix}scheduler_tasks (task_id, owner, run_after, payload, type, dedup_token," +
+                " execution_timeout_secs, status, retry_count, should_refresh_payload, version, created_at," +
+                " updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        val now = Timestamp.from(clock.instant())
+        dataSource.connection.use { conn ->
+            conn.prepareStatement(sql).use { ps ->
+                var i = 0
+                ps.setString(++i, taskId)
+                ps.setString(++i, deps.config.tenant)
+                ps.setTimestamp(++i, now)
+                ps.setString(++i, deps.config.simplePojoSerde.create(deps.config).serialize(payload))
+                ps.setString(++i, Task.Type.WORKFLOW.name)
+                ps.setString(++i, taskId)
+                ps.setLong(++i, 300)
+                ps.setString(++i, Task.Status.PENDING.name)
+                ps.setInt(++i, 0)
+                ps.setBoolean(++i, true)
+                ps.setInt(++i, 1)
+                ps.setTimestamp(++i, now)
+                ps.setTimestamp(++i, now)
+                assertThat(ps.executeUpdate()).isEqualTo(1)
+            }
+        }
     }
 
     /** Migrates the tables named with [prefix] up to version [target], tracked in a Flyway history table of their own. */
