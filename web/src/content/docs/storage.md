@@ -130,6 +130,16 @@ with an online schema-change tool. If your own tool applies the schema, it must 
 existing column, not only the table default. Afterwards, `information_schema.COLUMNS` should show
 `utf8mb4_bin` for every text column of Skipper's tables.
 
+If your service runs Flyway when it starts, as Spring Boot does and as the Dropwizard example does,
+the first instance of the new version runs `V8` as it boots. In a rolling deploy, older instances
+are still writing at that moment. Run `V8` yourself before you deploy the new version, at a time you
+choose.
+
+After `V8`, a lookup must use the same case as the stored id: `Order-1` no longer finds `order-1`.
+Instances on the older version keep working on the converted tables. `V8` is one-way, though. Once
+the tables hold two ids that differ only in case, or any 4-byte character, converting them back to
+`utf8` fails on duplicate keys or loses data.
+
 ### Running multiple instances
 
 Several instances of your service can share one MySQL database. Leases keep any task from being
