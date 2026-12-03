@@ -133,7 +133,8 @@ class MySqlUtf8mb4UpgradeTest {
         )
 
         // The test server runs in strict SQL mode by default, so V8 fails here rather than cutting the name.
-        assertThrows<FlywayException> { migrate(prefix, target = "8") }
+        val failure = assertThrows<FlywayException> { migrate(prefix, target = "8") }
+        assertThat(failure).hasStackTraceContaining("workflow_method")
 
         assertThat(store.getWorkflow(WORKFLOW_ID).get().workflowMethod).isEqualTo(method)
     }
