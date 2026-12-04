@@ -2,7 +2,7 @@ CREATE TABLE `${tablePrefix}scheduler_tasks` (
   `task_id` varchar(255) NOT NULL,
   `owner` varchar(255) NOT NULL,
   `run_after` datetime(3) NOT NULL,
-  `payload` text DEFAULT NULL,
+  `payload` mediumtext DEFAULT NULL,
   `type` varchar(255) NOT NULL,
   `retry_count` int NOT NULL DEFAULT '0',
   `dedup_token` varchar(255) NOT NULL,

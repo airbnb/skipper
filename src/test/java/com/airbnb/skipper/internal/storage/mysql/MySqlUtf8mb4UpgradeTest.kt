@@ -96,8 +96,9 @@ class MySqlUtf8mb4UpgradeTest {
         val member = membershipManager(prefix, "Member-1")
         member.start()
 
-        // V9 follows V8 here because this version's scheduler reads the queue column V9 adds.
-        migrate(prefix, target = "9")
+        // Migrate on to V10: this version's scheduler reads the queue column V9 adds, and the rows
+        // written above must read back the same after V10 widens their columns.
+        migrate(prefix, target = "10")
 
         assertThat(store.getWorkflow(WORKFLOW_ID).get().input).isEqualTo(TEXT)
         assertThat(store.getActionCheckpoints(WORKFLOW_ID).single().result.get()).isEqualTo(TEXT)
