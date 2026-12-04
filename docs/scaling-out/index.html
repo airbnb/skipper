@@ -172,6 +172,61 @@ the instance is idle is the sign of one.</p>
 
 
 <table><thead><tr><th>Metric</th><th>Meaning</th></tr></thead><tbody><tr><td><code>schedulerManager.admittedTasks</code></td><td>Gauge of the tasks this instance has taken on and not finished.</td></tr><tr><td><code>schedulerManager.maxConcurrentTasks</code></td><td>Gauge of the limit in force; 0 means none.</td></tr><tr><td><code>schedulerManager.fetchSkippedAtCapacity</code></td><td>Counts the fetch loop’s checks while the instance is full. The loop checks every 100 ms, so its rate is about 10 per second times the share of time the instance spends full: a measure of time at capacity, not of skipped work.</td></tr></tbody></table>
+<h2 id="fair-share-between-workflow-classes">Fair share between workflow classes</h2>
+<p>Every workflow class is its own queue in the scheduler: its runs, timers, timeouts and
+compensations. On each fetch the scheduler looks at which queues have tasks ready and gives each
+of them a share of the fetch, instead of taking a random sample of everything that is ready. A
+workflow class that suddenly has a million tasks ready therefore cannot keep the tasks of the
+other classes from being fetched: it only competes with itself.</p>
+<p>By default all classes share equally. Give a class a larger share with a weight, keyed by its
+fully qualified class name; a class you do not list has weight 1:</p>
+<pre class="astro-code github-dark" style="background-color:#24292e;color:#e1e4e8; overflow-x: auto;" tabindex="0" data-language="kotlin"><code><span class="line"><span style="color:#E1E4E8">config.schedulerQueueWeights </span><span style="color:#F97583">=</span><span style="color:#B392F0"> mapOf</span><span style="color:#E1E4E8">(</span></span>
+<span class="line"><span style="color:#9ECBFF">    "com.example.CheckoutWorkflow"</span><span style="color:#E1E4E8"> to </span><span style="color:#79B8FF">10</span><span style="color:#E1E4E8">,</span></span>
+<span class="line"><span style="color:#9ECBFF">    "com.example.ReportBackfillWorkflow"</span><span style="color:#E1E4E8"> to </span><span style="color:#79B8FF">1</span><span style="color:#E1E4E8">,</span></span>
+<span class="line"><span style="color:#E1E4E8">)</span></span></code></pre>
+<p>A weight is a share, not an order, so a low weight slows a class down and never stops it:</p>
+<ol>
+<li>Each fetch is split between the classes with a task ready in proportion to their weights,
+and a class whose part comes to less than one task gets one all the same. With a fetch size of
+10 and weights 10, 1 and 1, the split is 8, 1 and 1. With the default fetch size of 5 and the
+two classes above both flooded, checkout gets 4 tasks of every fetch and the backfill gets 1.</li>
+<li>When more classes have tasks ready than there are tasks in a fetch, each fetch picks among
+them at random, by weight. Every class has a chance on every fetch, so each is served over a
+few fetches. Raise <code>scheduler_fetch_count</code> if you have many workflow classes.</li>
+<li>A class with nothing ready takes no share, and a class with fewer tasks ready than its share
+leaves the difference to the others, so no part of a fetch goes unused while there is work.</li>
+</ol>
+<p>Fair share shapes what is fetched from the scheduler’s durable queue. Workflows started in the
+process still run in memory straight away and are not held back by it. With
+<code>schedulerMaxConcurrentTasks</code> set, an instance that is full still stops fetching for every class
+until a slot frees up, and that slot is then shared out by the next fetch.</p>
+<p>Tasks written before the upgrade are all in one queue named <code>default</code>, which shares with the
+workflow classes like any other queue until those tasks have run. Fair share needs the
+<code>V9__add_scheduler_task_queue</code> MySQL migration (see <a href="/docs/storage/">Storage</a>); apply it before
+deploying the version that has it. Instances still on the previous version keep working against
+the migrated table, and their tasks go to the <code>default</code> queue.</p>
+<p>Fair share is behind the <code>fair_share_fetch</code> feature key. The built-in feature gate has it on. If
+your service supplies its own <code>FeatureGate</code>, fair share is on only once that gate answers true for
+<code>fair_share_fetch</code>; until then fetches are the random sample and <code>schedulerQueueWeights</code> has no
+effect. Turning the key off goes back to the random sample. It
+only changes how tasks are fetched: this version reads and writes the <code>queue_name</code> column whatever
+the key says, so against a MySQL database without the migration no task can be scheduled or
+fetched, and the key does not help. The way out is to apply the migration or go back to the
+previous version.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Metric</th><th>Meaning</th></tr></thead><tbody><tr><td><code>mysqlScheduler.dueQueuesTime</code> / <code>sqliteScheduler.dueQueuesTime</code></td><td>Time taken to list the queues with tasks ready, once per fetch.</td></tr></tbody></table>
 <h2 id="operational-notes">Operational notes</h2>
 <ul>
 <li><strong>Rolling deploys.</strong> Because a graceful stop removes the member row, a rolling restart hands
