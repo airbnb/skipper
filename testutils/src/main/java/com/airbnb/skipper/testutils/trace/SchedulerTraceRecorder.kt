@@ -6,6 +6,7 @@ import com.airbnb.skipper.internal.SkipperSchedulerManager
 import com.airbnb.skipper.internal.scheduler.Scheduler
 import com.airbnb.skipper.internal.scheduler.SchedulerExecutionQueue
 import com.airbnb.skipper.internal.scheduler.SchedulerInstrumentation
+import com.airbnb.skipper.internal.scheduler.Task
 import com.airbnb.skipper.internal.scheduler.TaskHandler
 import java.io.BufferedWriter
 import java.nio.file.Files
@@ -59,6 +60,21 @@ internal class SchedulerTraceRecorder(
             held = null
         }
         return TracingTaskHandler(handler, this)
+    }
+
+    /**
+     * Records one fetch of the fetch loop as one line, however many queries it took: how many tasks
+     * the loop asked for, which ones it got, and the limit and fetch size in force.
+     */
+    override fun fetchRound(
+        requested: Int,
+        fetch: () -> io.vavr.collection.List<Task<Any>>,
+    ): io.vavr.collection.List<Task<Any>> {
+        // Read before fetching, as the loop did just before it called.
+        val limits = limits()
+        val tasks = fetch()
+        event("fetch", fields = limits + mapOf("requested" to requested, "tasks" to tasks.toJavaList().map { it.id }))
+        return tasks
     }
 
     /** Runs [step] and records it as one line, under the lock. */

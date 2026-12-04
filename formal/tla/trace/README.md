@@ -170,7 +170,8 @@ move the way the model says, and does the fetch loop ask for what its free slots
      is not a supported extension point. The recorder builds a `TracingExecutionQueue`, a subclass that
      records each `add`, `take` and `markFinished`, and wraps each handler in a
      `TracingTaskHandler`, which records the call, the future coming back, and the future
-     completing. A wrapper around the store records each fetch the fetch loop makes.
+     completing. The fetch loop runs each of its fetches through the recorder, which writes one
+     line per fetch however many queries the fetch takes.
    - Each line carries the queue's admitted count after the step. Every step that changes the
      count runs under one lock together with its line, so the file order is the order the steps
      happened and each count is exact.
@@ -180,9 +181,9 @@ move the way the model says, and does the fetch loop ask for what its free slots
      future derived from the handler's, which completes right after the line is written.
    - Nothing is written until the runtime builds its own scheduler manager. A test that drives a
      manager of its own, with handlers the recorder never sees, leaves no file.
-   - A fetch is recognised by its caller, `SkipperSchedulerManager`. If the fetch loop's call moved
-     elsewhere, fetches would go unrecorded, fetched tasks would appear from nowhere, and those runs
-     would be rejected.
+   - With fair share on, one fetch reads several queues in turn. It is still one line, with the
+     number of tasks the loop asked for in all and every task it got, because that is one
+     `FetchLease` in the model.
 2. **Conversion.** `sched_trace_to_tla.py` turns each file into one model.
 
    | Line | Model action |
