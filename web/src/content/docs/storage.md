@@ -142,6 +142,22 @@ the converted tables. Undoing `V8` is not safe. Once the tables hold ids that di
 converting them back to `utf8` fails on duplicate keys. Once they hold any 4-byte character,
 converting them back fails in strict SQL mode and loses those characters otherwise.
 
+### Value size
+
+Skipper stores each serialized value (a workflow's input, state and result, an action's
+checkpoint, a signal's input, a task's payload) in a `mediumtext` column. The column holds up to
+16 MB, but server settings usually stop a write sooner:
+
+- MySQL rejects a statement larger than `max_allowed_packet`, which is 4 MB by default on MySQL 5.7
+  and 64 MB on 8.0.
+- TiDB limits a whole row to 6 MB by default (the `txn-entry-size-limit` setting), so all of a
+  row's values must fit in 6 MB together.
+
+Before migration `V10`, these columns were `text`, which holds 64 KB. `V10` widens them. On MySQL
+and MariaDB, each statement copies its whole table and blocks writes while it runs, as `V8` does.
+Run it yourself at a time you choose, in a quiet window or with an online schema-change tool.
+Older versions keep working on the widened tables, so a rollback needs no schema change.
+
 ### Running multiple instances
 
 Several instances of your service can share one MySQL database. Leases keep any task from being
