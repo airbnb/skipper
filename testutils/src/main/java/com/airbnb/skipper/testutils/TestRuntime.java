@@ -21,7 +21,6 @@ import com.airbnb.skipper.internal.storage.sqlite.SqliteWorkflowStore;
 import com.airbnb.skipper.testutils.trace.Tracing;
 import com.airbnb.skipper.util.SkipperInternalDeps;
 import java.time.Clock;
-import org.mockito.Answers;
 
 /**
  * Convenience wrapper for tests. Creates a {@link SkipperConfig} with sensible test defaults (a
@@ -74,13 +73,11 @@ public class TestRuntime {
     FeatureGate fg =
         mock(
             FeatureGate.class,
-            invocation -> {
-              Object key = invocation.getArguments().length == 1 ? invocation.getArgument(0) : null;
-              if (key instanceof FeatureGate.Keys) {
-                return ((FeatureGate.Keys) key).getEnabledByDefault();
-              }
-              return Answers.RETURNS_DEFAULTS.answer(invocation);
-            });
+            // isEnabled is the gate's only method. Its argument is null while a test is stubbing
+            // it.
+            invocation ->
+                invocation.getArgument(0) instanceof FeatureGate.Keys
+                    && ((FeatureGate.Keys) invocation.getArgument(0)).getEnabledByDefault());
     this.featureGate = fg;
     config.setFeatureGate(c -> fg);
     config.setKnobs(c -> mock(Knobs.class));
