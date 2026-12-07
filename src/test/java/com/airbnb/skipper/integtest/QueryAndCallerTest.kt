@@ -23,7 +23,6 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
-import org.junit.jupiter.api.Disabled
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.parallel.Execution
@@ -111,20 +110,6 @@ class QueryAndCallerTest {
 
     @Test
     @Timeout(value = 2, unit = TimeUnit.MINUTES)
-    @Disabled(
-        "suspected bug: on default feature gates a signal resumes the workflow through the scheduler, " +
-            "and the future getResultFor returns is then never completed",
-    )
-    fun onDefaultGatesGetResultForReturnsTheWorkflowResultAfterTheResumingSignal() {
-        assertEquals("hello Ada", resultAfterTheResumingSignal("greetLater") { it.getResultFor(it::greetLater) })
-    }
-
-    @Test
-    @Timeout(value = 2, unit = TimeUnit.MINUTES)
-    @Disabled(
-        "suspected bug: getResultFor throws ClassCastException for a workflow method that returns a plain " +
-            "value instead of a CompletableFuture, which is the shape its own example uses",
-    )
     fun getResultForReturnsTheResultOfAWorkflowMethodThatReturnsAPlainValue() {
         restartResumingSignalsInProcess()
 

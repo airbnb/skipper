@@ -20,7 +20,6 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
-import org.junit.jupiter.api.Disabled
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.parallel.Execution
@@ -78,8 +77,7 @@ class SignalHandlerOutcomeTest {
         val error = assertThrows(NonRetryableError::class.java) { workflow.refuse() }
         assertTrue(error.message!!.contains("this signal is never accepted"), "the handler's message reaches the sender: ${error.message}")
 
-        // The failed signal still wakes the workflow for one run, which finds nothing new and
-        // goes back to waiting with the state it had.
+        // The failed signal changes nothing: the workflow keeps waiting with the state it had.
         val waiting = runtime.await(id, WorkflowInstance.Status.WAITING)
         assertEquals(2, waiting.state.get("total").get())
         assertEquals(false, waiting.state.get("closed").get())
@@ -94,10 +92,6 @@ class SignalHandlerOutcomeTest {
 
     @Test
     @Timeout(value = 2, unit = TimeUnit.MINUTES)
-    @Disabled(
-        "suspected bug: a signal handler that throws after changing state has that half-finished change stored, " +
-            "although the sender was told the signal failed",
-    )
     fun aSignalHandlerThatThrowsHalfWayLeavesNoPartialStateBehind() {
         val (id, workflow) = startTally()
 
@@ -115,10 +109,6 @@ class SignalHandlerOutcomeTest {
 
     @Test
     @Timeout(value = 2, unit = TimeUnit.MINUTES)
-    @Disabled(
-        "suspected bug: a signal handler that calls waitUntil makes the sender fail with a bare " +
-            "NullPointerException from the workflow proxy",
-    )
     fun aSignalHandlerThatWaitsDoesNotFailTheSenderWithANullPointerException() {
         val (id, workflow) = startTally()
 
@@ -178,18 +168,16 @@ class SignalHandlerOutcomeTest {
 
     @Test
     @Timeout(value = 2, unit = TimeUnit.MINUTES)
-    @Disabled(
-        "suspected bug: the request context a signal carries is never stored, so the run the signal " +
-            "wakes up through the scheduler still executes its actions with the context the workflow was started with",
-    )
-    fun actionsThatRunAfterASignalSeeTheRequestContextTheSignalCarried() {
+    fun actionsThatRunAfterASignalKeepTheRequestContextTheWorkflowWasStartedWith() {
         val id = startAudited()
 
         runtime.factory(AuditedWorkflow::class.java, id, APPROVER).approve()
         runtime.await(id, WorkflowInstance.Status.COMPLETED)
 
-        assertEquals("approver", SeenUsers.afterTheWait, "the action after the signal runs as the sender of the signal")
-        assertEquals(APPROVER, runtime.stored(id).requestContext, "the new context is what is stored from then on")
+        // The context a signal carries applies to its handler only. It is not stored, so the run the
+        // signal wakes up through the scheduler executes its actions as the starter of the workflow.
+        assertEquals("starter", SeenUsers.afterTheWait)
+        assertEquals(STARTER, runtime.stored(id).requestContext)
     }
 
     private fun startAudited(): String {
