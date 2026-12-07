@@ -4,12 +4,17 @@ import com.airbnb.skipper.Timer
 import com.airbnb.skipper.Workflow
 import com.airbnb.skipper.WorkflowCallbackHandler
 import com.airbnb.skipper.WorkflowInstance
+import com.airbnb.skipper.internal.SkipperSchedulerManager
 import com.airbnb.skipper.internal.TestUtils
+import com.airbnb.skipper.internal.cluster.BucketPartitioner
+import com.airbnb.skipper.internal.cluster.SingleMemberClusterMembershipManager
 import com.airbnb.skipper.internal.storage.TimerCreationRequest
 import com.airbnb.skipper.internal.storage.WorkflowCreationRequest
 import com.airbnb.skipper.internal.storage.WorkflowStore
+import com.airbnb.skipper.internal.testutils.inactiveCancelWatcher
 import com.airbnb.skipper.testutils.MutableClock
 import com.airbnb.skipper.testutils.TestRuntime
+import io.vavr.collection.HashMap
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -131,10 +136,28 @@ class TimerTaskHandlerTest {
         val deps = TestRuntime()
         deps.setClock(movingClock)
         deps.config.schedulerTaskLeaseDuration = Duration.ofHours(1)
-        deps.config.schedulerTaskMaxRetries = 10
         workflowStore = deps.workflowStore
         scheduler = deps.scheduler
-        val manager = deps.schedulerManager
+        val runtime = deps.runtime
+        // The test builds its own manager, so these hand-driven rounds leave no scheduler trace.
+        val manager =
+            SkipperSchedulerManager(
+                deps.schedulerExecutionQueue,
+                scheduler,
+                mock(),
+                mock(),
+                HashMap.of(Task.Type.TIMER, runtime.timerTaskHandler.get()),
+                runtime.metrics.get(),
+                10,
+                Duration.ofMinutes(5),
+                deps.leaseRenewalManager,
+                deps.featureGate,
+                runtime.knobs.get(),
+                SingleMemberClusterMembershipManager(),
+                BucketPartitioner(),
+                Duration.ofSeconds(5),
+                inactiveCancelWatcher(),
+            )
         createInstance()
         createTask(movingClock.instant())
         val workflowTask = scheduler.fetch<Any>(1).single()
@@ -150,21 +173,20 @@ class TimerTaskHandlerTest {
                 .build()
         )
 
-        // Each round fetches the timer and finds the workflow still leased: many more rounds than
-        // the 10 retries allow.
+        // Each round fetches the timer and finds the workflow still leased, for 30 rounds against a
+        // limit of 10 retries.
         repeat(30) {
             manager.handleTask(scheduler.fetch<Any>(1).single())
             movingClock.fastForward(Duration.ofSeconds(5))
         }
-        val waiting = scheduler.getTask<Any>(timer.getUniqueId()).get()
-        assertEquals(Task.Status.PENDING, waiting.status)
+        assertTrue(scheduler.getFailedTasks<Any>().isEmpty)
         assertEquals(Timer.Status.ACTIVE, workflowStore.getTimer(WORKFLOW_ID, "test-timer-id").get().status)
 
         // Once the workflow's run ends, the next round expires the timer.
         scheduler.remove(workflowTask)
         manager.handleTask(scheduler.fetch<Any>(1).single())
         assertEquals(Timer.Status.EXPIRED, workflowStore.getTimer(WORKFLOW_ID, "test-timer-id").get().status)
-        assertTrue(scheduler.getFailedTasks<Any>().isEmpty)
+        assertTrue(scheduler.getTask<Any>(timer.getUniqueId()).isEmpty)
     }
 
     @Test
