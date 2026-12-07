@@ -21,7 +21,6 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
-import org.junit.jupiter.api.Disabled
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
@@ -96,10 +95,6 @@ class GracefulShutdownTest {
         stopAWhileTheSlowStepRunsThenFinishOnB()
     }
 
-    @Disabled(
-        "stop() past gracefulShutdownTimeout interrupts the running step, and the InterruptedException " +
-            "is saved as a NonRetryableError, so the workflow ends in ERROR instead of being resumed",
-    )
     @Test
     @Timeout(value = 2, unit = TimeUnit.MINUTES)
     fun aStepInterruptedByStopGivingUpDoesNotFailItsWorkflowAndAnotherRuntimeResumesIt() {
