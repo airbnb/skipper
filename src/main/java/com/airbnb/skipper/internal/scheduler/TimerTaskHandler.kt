@@ -52,6 +52,9 @@ class TimerTaskHandler
                         timer.workflowId,
                         LEASED_WORKFLOW_RETRY_DURATION,
                     )
+                    // Waiting for the workflow is not a failure, so it must not use up the timer's
+                    // retries and send it to the dead-letter queue.
+                    scheduler.resetRetryCount(task)
                     return CompletableFuture.completedFuture(
                         Option.of(clock.instant().plus(LEASED_WORKFLOW_RETRY_DURATION)),
                     )
@@ -103,7 +106,9 @@ class TimerTaskHandler
             if (workflowTask.isEmpty) {
                 return false
             }
-            return workflowTask.get().hasActiveLease(clock.instant(), leaseDuration)
+            // A row whose run time has passed is due to run: any lease on it has lapsed.
+            val now = clock.instant()
+            return workflowTask.get().hasActiveLease(now, leaseDuration) && workflowTask.get().runAfter.isAfter(now)
         }
 
         companion object {

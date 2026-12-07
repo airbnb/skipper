@@ -66,6 +66,8 @@ internal class TracingScheduler(
         delegate.rescheduleForRetry(task, runAfter)
     }
 
+    override fun <T> resetRetryCount(task: Task<T>) = recordTaskWrite("resetRetryCount", task, emptyMap()) { delegate.resetRetryCount(task) }
+
     override fun <T> renewLease(task: Task<T>): Task<T> = recordTaskWrite("renewLease", task, emptyMap()) { delegate.renewLease(task) }
 
     override fun requeueFailedTask(taskId: String) {
