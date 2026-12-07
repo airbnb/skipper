@@ -28,8 +28,6 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
-import org.mockito.kotlin.any
-import org.mockito.kotlin.whenever
 
 // ── Data ─────────────────────────────────────────────────────────────────────
 
@@ -223,7 +221,6 @@ class TripBookingApprovalExample {
 
         workflowId = UUID.randomUUID().toString()
         helper = TestHelper(deps.getSkipperEngine(), deps.getScheduler(), workflowId)
-        whenever(deps.featureGate.isEnabled(any())).thenReturn(true)
         deps.getSchedulerManager().start()
     }
 

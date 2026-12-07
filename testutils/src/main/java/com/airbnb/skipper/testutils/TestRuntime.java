@@ -21,10 +21,12 @@ import com.airbnb.skipper.internal.storage.sqlite.SqliteWorkflowStore;
 import com.airbnb.skipper.testutils.trace.Tracing;
 import com.airbnb.skipper.util.SkipperInternalDeps;
 import java.time.Clock;
+import org.mockito.Answers;
 
 /**
- * Convenience wrapper for tests. Creates a {@link SkipperConfig} with sensible test defaults
- * (mocked FeatureGate, Knobs, etc.) and a {@link SkipperRuntime} on top of it.
+ * Convenience wrapper for tests. Creates a {@link SkipperConfig} with sensible test defaults (a
+ * FeatureGate at its declared defaults, mocked Knobs, etc.) and a {@link SkipperRuntime} on top of
+ * it.
  *
  * <p>Tests can customize the config before accessing the runtime:
  *
@@ -51,8 +53,10 @@ public class TestRuntime {
   private SkipperRuntime runtime;
 
   /**
-   * The mock {@link FeatureGate} created during construction. Tests can stub behaviour on this mock
-   * before the runtime is materialised (e.g. {@code Mockito.when(deps.featureGate...)}).
+   * The mock {@link FeatureGate} created during construction. Unstubbed, it answers each key's
+   * declared default ({@code FeatureGate.Keys.enabledByDefault}), the same as {@code
+   * InMemoryFeatureGate}. Tests can stub single keys on this mock before the runtime is
+   * materialised (e.g. {@code Mockito.when(deps.featureGate.isEnabled(KEY)).thenReturn(true)}).
    */
   public final FeatureGate featureGate;
 
@@ -65,7 +69,18 @@ public class TestRuntime {
     config.setWorkflowStore(new SqliteWorkflowStore.Factory());
     config.setScheduler(new SqliteScheduler.Factory());
 
-    FeatureGate fg = mock(FeatureGate.class);
+    // The gate answers each key's declared default, as InMemoryFeatureGate does, so tests run the
+    // configuration a new adopter gets. It stays a mock so a test can stub single keys.
+    FeatureGate fg =
+        mock(
+            FeatureGate.class,
+            invocation -> {
+              Object key = invocation.getArguments().length == 1 ? invocation.getArgument(0) : null;
+              if (key instanceof FeatureGate.Keys) {
+                return ((FeatureGate.Keys) key).getEnabledByDefault();
+              }
+              return Answers.RETURNS_DEFAULTS.answer(invocation);
+            });
     this.featureGate = fg;
     config.setFeatureGate(c -> fg);
     config.setKnobs(c -> mock(Knobs.class));

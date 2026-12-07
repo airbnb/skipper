@@ -62,6 +62,11 @@ class SkipperSchedulerManagerConcurrencyTest {
         val runtime = deps.getRuntime()
         metrics = runtime.metrics.get()
         featureGate = deps.featureGate
+        // These tests count plain fetches of hand-made tasks, so the gates that reshape a fetch are
+        // off unless a test turns one on, and so is lease renewal: the tasks have no stored lease.
+        whenever(featureGate.isEnabled(FeatureGate.Keys.FAIR_SHARE_FETCH)).thenReturn(false)
+        whenever(featureGate.isEnabled(FeatureGate.Keys.TASK_PARTITIONING)).thenReturn(false)
+        whenever(featureGate.isEnabled(FeatureGate.Keys.AUTOMATIC_LEASE_RENEWAL)).thenReturn(false)
         knobs = runtime.knobs.get()
         schedulerQueue = deps.schedulerExecutionQueue
         scheduler = deps.scheduler
