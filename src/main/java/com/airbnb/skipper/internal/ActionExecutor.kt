@@ -185,6 +185,7 @@ open class ActionExecutor
                 )
             val span = executionMetricsCollector.createActionSpan(request)
             var interruptedByCancel = false
+            var futureRegistration: InFlightActions.Registration? = null
             // Stopped when a synchronous action returns or throws, and when the future of an asynchronous
             // one completes, so the time covers the action's work in both cases.
             val timing = timer.time()
@@ -206,7 +207,7 @@ open class ActionExecutor
                     // Workflow.actions()
                     // proxy handler, so we pass user args directly here.
                     request.proxyMethod.isAccessible = true
-                    val result: Any?
+                    var result: Any?
                     if (SuspendSupport.isSuspendFunction(request.proxyMethod)) {
                         // Capture context for WITHIN-ACTION suspension: if the action's own suspend
                         // function suspends internally (e.g., calls .await() on a downstream
@@ -255,7 +256,22 @@ open class ActionExecutor
                             } finally {
                                 interruptedByCancel = registration != null && inFlightActions.exit(registration)
                             }
-                        if (interruptedByCancel) {
+                        val workflowId = request.executionContext.workflow.workflowId
+                        // The method returned, but its work goes on behind the future, so a cancel ends the wait on it instead.
+                        // Skip a compensable action: its future must complete and be checkpointed so it can be compensated.
+                        val source = result
+                        if (registration != null && !isCompensable && source is CompletableFuture<*>) {
+                            // The workflow waits on a plain future of its own, so a cancel never touches the action's future.
+                            // Register the wait before linking it to the action's future, so a cancel that has already landed ends it first.
+                            val wait = CompletableFuture<Any?>()
+                            futureRegistration = inFlightActions.enter(workflowId, wait)
+                            // The cancel reached the action while its method ran, so end the wait now.
+                            if (interruptedByCancel) inFlightActions.interrupt(workflowId)
+                            source.whenComplete { value, error ->
+                                if (error != null) wait.completeExceptionally(error) else wait.complete(value)
+                            }
+                            result = wait
+                        } else if (interruptedByCancel) {
                             // The cancel's interrupt arrived, but the action completed anyway.
                             metrics
                                 .counter(
@@ -268,21 +284,24 @@ open class ActionExecutor
                                 "action {}#{} of cancelled workflow {} completed despite the interrupt",
                                 request.baseActionClass.simpleName,
                                 request.actionMethodName,
-                                request.executionContext.workflow.workflowId,
+                                workflowId,
                             )
                         }
                     }
-                    // TODO: a cancel cannot interrupt the work behind a returned future, because the
-                    //  action leaves InFlightActions when its method returns. Cancel the future instead.
                     if (result is CompletableFuture<*>) {
                         shouldIncrementIteration = false
                         shouldAddCheckpoint = false
                         isAsyncResult = true
+                        val cancellable = futureRegistration
                         // If the result is a CompletableFuture, we'll create the checkpoint once the
                         // CompletableFuture
                         // completes.
                         return result
                             .exceptionally { e ->
+                                if (cancellable != null && inFlightActions.exit(cancellable)) {
+                                    // A cancel ended the wait: end as cancelled, with no checkpoint.
+                                    throw cancelledMidAction(request)
+                                }
                                 var err = e
                                 if (err is CompletionException) {
                                     err = err.cause
@@ -295,6 +314,12 @@ open class ActionExecutor
                                 )
                             }
                             .whenComplete { r, e ->
+                                val cancelled = cancellable != null && inFlightActions.exit(cancellable)
+                                if (cancelled && e != null) {
+                                    span.finish()
+                                    stopTimingSafely(timing, request)
+                                    return@whenComplete
+                                }
                                 var err = e
                                 val eitherResult: Either<Throwable, Any?>
                                 var isTransient = false
@@ -418,19 +443,7 @@ open class ActionExecutor
                     // retryable error, with no checkpoint.
                     shouldAddCheckpoint = false
                     shouldIncrementIteration = false
-                    metrics
-                        .counter(
-                            ImmutableMap.of(ACTION_CLASS_TAG, request.baseActionClass.simpleName),
-                            METRIC_COMPONENT_NAME,
-                            "inflightCancellationInterrupted",
-                        )
-                        .inc()
-                    val interruptedAction = request.baseActionClass.simpleName + "#" + request.actionMethodName
-                    throw WorkflowCancelledException(
-                        "workflow " + request.executionContext.workflow.workflowId +
-                            " was CANCELLED; interrupted action " + interruptedAction,
-                        interruptedAction,
-                    )
+                    throw cancelledMidAction(request)
                 }
                 // All errors thrown by the action method are considered retryable unless explicitly
                 // marked
@@ -492,8 +505,25 @@ open class ActionExecutor
             }
         }
 
+        /** Counts an action stopped mid-flight by a cancel, and returns the error that ends the run as cancelled. */
+        private fun cancelledMidAction(request: ExecuteActionRequest): WorkflowCancelledException {
+            metrics
+                .counter(
+                    ImmutableMap.of(ACTION_CLASS_TAG, request.baseActionClass.simpleName),
+                    METRIC_COMPONENT_NAME,
+                    "inflightCancellationInterrupted",
+                )
+                .inc()
+            val interruptedAction = request.baseActionClass.simpleName + "#" + request.actionMethodName
+            return WorkflowCancelledException(
+                "workflow " + request.executionContext.workflow.workflowId +
+                    " was CANCELLED; interrupted action " + interruptedAction,
+                interruptedAction,
+            )
+        }
+
         /**
-         * Stops the execution timer of a synchronous action without letting a failing Metrics escape.
+         * Stops the execution timer of an action without letting a failing Metrics escape.
          * This lives in its own method because the same try/catch written inline in the `finally` of
          * [executeAction] let the exception escape when the action returned normally.
          */

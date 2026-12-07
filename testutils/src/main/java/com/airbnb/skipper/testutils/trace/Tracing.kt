@@ -52,8 +52,6 @@ object Tracing {
         config.knobs = ComponentFactory { knobs.value }
         val schedulerRecorder =
             SchedulerTraceRecorder(Paths.get(dir).resolve("sched-${UUID.randomUUID()}.ndjson"), config) { knobs.value }
-        val traced = config.scheduler
-        config.scheduler = ComponentFactory { FetchTracingScheduler(traced.create(it), schedulerRecorder) }
         installed[config] = schedulerRecorder
         return schedulerRecorder
     }

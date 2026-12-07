@@ -114,6 +114,50 @@ files. It leaves out `schema_migrations`, which only records which migrations ra
 upgrade Skipper, read the release's new migrations before you give your tool the new files. Your
 tool can work out added columns and indexes, but not a rename or a change to existing data.
 
+### Character set
+
+Skipper's tables use `utf8mb4` with the `utf8mb4_bin` collation. Text may hold any Unicode
+character, and ids that differ only in case are different ids. This needs MySQL 5.7.9 or later (or
+MariaDB 10.2 or later) with the default `DYNAMIC` row format. Your connection's character set must
+also be `utf8mb4`, set on your JDBC URL or connection pool.
+
+Tables created before migration `V8` used 3-byte `utf8`. `V8` converts every text column and
+shortens `workflow_method` to 191 characters. Before you run it, check that
+`SELECT MAX(CHAR_LENGTH(workflow_method))` on your `workflow_instances` table returns 191 or less.
+Run it in strict SQL mode, so a longer method name stops the migration instead of being cut. Each
+statement copies its whole table and blocks writes while it runs, so apply it in a quiet window or
+with an online schema-change tool. If your own tool applies the schema, it must convert each
+existing column, not only the table default. Afterwards, `information_schema.COLUMNS` should show
+`utf8mb4_bin` for every text column of Skipper's tables.
+
+If your service runs Flyway when it starts, as Spring Boot does and as the Dropwizard example does,
+the first instance of the new version runs `V8` as it boots. In a rolling deploy, older instances
+are still writing at that moment, and `V8` blocks their writes while it copies each table. Run `V8`
+yourself before you deploy the new version, at a time you choose.
+
+After `V8`, a lookup must use the same case as the stored id: `Order-1` no longer finds `order-1`.
+
+If you roll back to the older version, leave the tables as they are: older instances keep working on
+the converted tables. Undoing `V8` is not safe. Once the tables hold ids that differ only in case,
+converting them back to `utf8` fails on duplicate keys. Once they hold any 4-byte character,
+converting them back fails in strict SQL mode and loses those characters otherwise.
+
+### Value size
+
+Skipper stores each serialized value (a workflow's input, state and result, an action's
+checkpoint, a signal's input, a task's payload) in a `mediumtext` column. The column holds up to
+16 MB, but server settings usually stop a write sooner:
+
+- MySQL rejects a statement larger than `max_allowed_packet`, which is 4 MB by default on MySQL 5.7
+  and 64 MB on 8.0.
+- TiDB limits a whole row to 6 MB by default (the `txn-entry-size-limit` setting), so all of a
+  row's values must fit in 6 MB together.
+
+Before migration `V10`, these columns were `text`, which holds 64 KB. `V10` widens them. On MySQL
+and MariaDB, each statement copies its whole table and blocks writes while it runs, as `V8` does.
+Run it yourself at a time you choose, in a quiet window or with an online schema-change tool.
+Older versions keep working on the widened tables, so a rollback needs no schema change.
+
 ### Running multiple instances
 
 Several instances of your service can share one MySQL database. Leases keep any task from being

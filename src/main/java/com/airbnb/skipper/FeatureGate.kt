@@ -59,6 +59,18 @@ interface FeatureGate {
         TASK_PARTITIONING("task_partitioning"),
 
         /**
+         * Fetch scheduler tasks one fair-share queue at a time, each workflow class being its own
+         * queue, so that a workflow class with a huge backlog cannot keep the tasks of the others from
+         * being fetched. See [SkipperConfig.schedulerQueueWeights]. Turning it off goes back to one
+         * random sample of everything that is ready.
+         *
+         * Like the other keys it is on only where the gate answers true. [InMemoryFeatureGate] does by
+         * default. A host gate that answers false for keys it has not been told about must enable
+         * `fair_share_fetch`; until it does, fetches are the random sample and the weights do nothing.
+         */
+        FAIR_SHARE_FETCH("fair_share_fetch"),
+
+        /**
          * Kill switch for signal persistence. When enabled for an app, signals annotated with
          * `@SignalMethod(persist = true)` are executed without being persisted, reverting to the
          * legacy behavior. Persistence is on by default for opted-in signals.
@@ -84,13 +96,14 @@ interface FeatureGate {
         INFLIGHT_CANCELLATION_CHECKPOINTS("inflight_cancellation_checkpoints", enabledByDefault = false),
 
         /**
-         * Interrupt the thread running a synchronous action when its workflow is cancelled. A cancel
-         * taken in another process reaches the action within about one
-         * [SkipperConfig.inflightCancellationPollInterval]. An action that ignores the interrupt still
-         * completes. The interrupt can close an NIO channel the action is blocked on, and a library not
-         * written for interrupts can put a broken connection back in a pool other workflows share, so
-         * check what your actions block on before opting in. Requires
-         * [INFLIGHT_CANCELLATION_CHECKPOINTS], which stops actions that start after the cancel.
+         * Interrupt the thread running a synchronous action when its workflow is cancelled, and stop waiting
+         * on the future a non-compensable action returned. That future is not cancelled, so the work behind it
+         * and anyone else holding it carry on. A cancel taken in another process reaches the action within
+         * about one [SkipperConfig.inflightCancellationPollInterval]. An action that ignores the interrupt
+         * still completes. The interrupt can close an NIO channel the action is blocked on, and a library
+         * not written for interrupts can put a broken connection back in a pool other workflows share, so
+         * check what your actions block on before opting in. Requires [INFLIGHT_CANCELLATION_CHECKPOINTS],
+         * which stops actions that start after the cancel.
          */
         INFLIGHT_CANCELLATION_INTERRUPT("inflight_cancellation_interrupt", enabledByDefault = false),
 

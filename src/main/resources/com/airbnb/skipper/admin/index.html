@@ -379,7 +379,7 @@ Workflow detail view
 ----------------------------------------------------------------------------------------------------------------------->
 <script id="workflow_detail_view" type="text/x-handlebars-template">
   <div class="page-h">
-    <h1><span>{{classname instance.workflow_class}}.{{instance.workflow_method}}</span> {{{status_pill instance.status}}}</h1>
+    <h1><span>{{classname instance.workflow_class}}.{{instance.workflow_method}}</span> {{{status_pill shown_status}}}</h1>
     <div class="right">
       <div class="dd">
         <button class="btn primary" data-dd>Actions ▾</button>
@@ -778,6 +778,19 @@ Workflows list view
     return TERMINAL_STATUSES.indexOf(status) !== -1;
   }
 
+  // Returns RUNNING for a WAITING workflow whose workflow task is leased, else the stored status.
+  // Waking from a wait does not write RUNNING, so a woken workflow still reads WAITING while its
+  // actions run. A leased task is RUNNING with run_after (the lease expiry) still in the future.
+  function shownStatus(detail) {
+    const status = detail.instance.status;
+    if (status !== 'WAITING') return status;
+    const now = Date.now();
+    const running = (detail.tasks || []).some(function(t) {
+      return t.type === 'WORKFLOW' && t.status === 'RUNNING' && toMillis(t.run_after) > now;
+    });
+    return running ? 'RUNNING' : status;
+  }
+
   // JavaScript's Number type only safely represents integers up to 2^53-1 (Number.MAX_SAFE_INTEGER).
   // Java Long/i64 values can reach 2^63-1. When jQuery parses JSON via native JSON.parse(), any
   // integer exceeding 2^53-1 silently loses precision (e.g. 9007199254740993 becomes 9007199254740992).
@@ -1070,6 +1083,7 @@ Workflows list view
       setChrome('workflows', '<a href="#workflows">Workflows</a> / ' + escapeHtml(simpleClassName(inst.workflow_class)) +
         ' / <b class="mono">' + escapeHtml(inst.workflow_id) + '</b>');
       $('#main_content').html(workflow_detail_view(Object.assign({}, response, {
+        shown_status: shownStatus(response),
         terminal: terminal,
         elapsed: elapsed === null ? '' : formatDuration(elapsed) + (terminal ? '' : ' so far'),
         state_count: Object.keys(inst.state || {}).length,
@@ -1301,7 +1315,7 @@ Workflows list view
 
       rows.push({
         id: 'wf', kind: 'workflow', icon: 'W', iconCls: 'c-wf', typeLabel: 'Workflow',
-        label: (inst.workflow_method || 'workflow') + '()', status: prettyStatus(inst.status), statusCls: textClassFor(inst.status),
+        label: (inst.workflow_method || 'workflow') + '()', status: prettyStatus(shownStatus(d)), statusCls: textClassFor(shownStatus(d)),
         start: t0, end: wfEnd, durText: formatDuration(wfEnd - t0) + (terminal ? '' : '…'),
         bars: [{ s: t0, e: wfEnd, cls: 'c-wf', thin: true }]
           .concat(!terminal && timeout && timeout > now ? [{ s: now, e: timeout, cls: 'c-wf', ghost: true }] : [])
@@ -1885,7 +1899,7 @@ Workflows list view
       const inst = st.data.instance;
       const actions = st.model.rows.filter(function(x) { return x.kind === 'action'; });
       const attempts = actions.reduce(function(a, x) { return a + x.attempts.length; }, 0);
-      let html = head(simpleClassName(inst.workflow_class) + '.' + inst.workflow_method, '', statusPill(inst.status));
+      let html = head(simpleClassName(inst.workflow_class) + '.' + inst.workflow_method, '', statusPill(shownStatus(st.data)));
       html += '<div class="dr-b">' + kv([
         ['Started', at(r.start), true],
         ['Ended', st.model.terminal ? at(r.end) : '<span class="muted">— not finished</span>', true],

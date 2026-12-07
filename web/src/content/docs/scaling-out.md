@@ -156,6 +156,60 @@ the instance is idle is the sign of one.
 | `schedulerManager.maxConcurrentTasks` | Gauge of the limit in force; 0 means none. |
 | `schedulerManager.fetchSkippedAtCapacity` | Counts the fetch loop's checks while the instance is full. The loop checks every 100 ms, so its rate is about 10 per second times the share of time the instance spends full: a measure of time at capacity, not of skipped work. |
 
+## Fair share between workflow classes
+
+Every workflow class is its own queue in the scheduler: its runs, timers, timeouts and
+compensations. On each fetch the scheduler looks at which queues have tasks ready and gives each
+of them a share of the fetch, instead of taking a random sample of everything that is ready. A
+workflow class that suddenly has a million tasks ready therefore cannot keep the tasks of the
+other classes from being fetched: it only competes with itself.
+
+By default all classes share equally. Give a class a larger share with a weight, keyed by its
+fully qualified class name; a class you do not list has weight 1:
+
+```kotlin
+config.schedulerQueueWeights = mapOf(
+    "com.example.CheckoutWorkflow" to 10,
+    "com.example.ReportBackfillWorkflow" to 1,
+)
+```
+
+A weight is a share, not an order, so a low weight slows a class down and never stops it:
+
+1. Each fetch is split between the classes with a task ready in proportion to their weights,
+   and a class whose part comes to less than one task gets one all the same. With a fetch size of
+   10 and weights 10, 1 and 1, the split is 8, 1 and 1. With the default fetch size of 5 and the
+   two classes above both flooded, checkout gets 4 tasks of every fetch and the backfill gets 1.
+2. When more classes have tasks ready than there are tasks in a fetch, each fetch picks among
+   them at random, by weight. Every class has a chance on every fetch, so each is served over a
+   few fetches. Raise `scheduler_fetch_count` if you have many workflow classes.
+3. A class with nothing ready takes no share, and a class with fewer tasks ready than its share
+   leaves the difference to the others, so no part of a fetch goes unused while there is work.
+
+Fair share shapes what is fetched from the scheduler's durable queue. Workflows started in the
+process still run in memory straight away and are not held back by it. With
+`schedulerMaxConcurrentTasks` set, an instance that is full still stops fetching for every class
+until a slot frees up, and that slot is then shared out by the next fetch.
+
+Tasks written before the upgrade are all in one queue named `default`, which shares with the
+workflow classes like any other queue until those tasks have run. Fair share needs the
+`V9__add_scheduler_task_queue` MySQL migration (see [Storage](/docs/storage/)); apply it before
+deploying the version that has it. Instances still on the previous version keep working against
+the migrated table, and their tasks go to the `default` queue.
+
+Fair share is behind the `fair_share_fetch` feature key. The built-in feature gate has it on. If
+your service supplies its own `FeatureGate`, fair share is on only once that gate answers true for
+`fair_share_fetch`; until then fetches are the random sample and `schedulerQueueWeights` has no
+effect. Turning the key off goes back to the random sample. It
+only changes how tasks are fetched: this version reads and writes the `queue_name` column whatever
+the key says, so against a MySQL database without the migration no task can be scheduled or
+fetched, and the key does not help. The way out is to apply the migration or go back to the
+previous version.
+
+| Metric | Meaning |
+|---|---|
+| `mysqlScheduler.dueQueuesTime` / `sqliteScheduler.dueQueuesTime` | Time taken to list the queues with tasks ready, once per fetch. |
+
 ## Operational notes
 
 - **Rolling deploys.** Because a graceful stop removes the member row, a rolling restart hands

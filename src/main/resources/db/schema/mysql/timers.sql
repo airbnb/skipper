@@ -9,4 +9,4 @@ CREATE TABLE `${tablePrefix}timers` (
   `updated_at` datetime(3) NOT NULL,
   `version` int NOT NULL DEFAULT '0',
   PRIMARY KEY (`owner`, `workflow_id`, `timer_id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;

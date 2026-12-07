@@ -50,8 +50,7 @@ import org.sqlite.SQLiteException
  *   interleaved write on the same connection while a SELECT cursor is open yields
  *   `SQLITE_BUSY`/"database table is locked"). The leasing semantics are otherwise identical.
  * - SQLite stores the CRC32 bucket calculated by [BucketPartitioner.hashToBucket] at insert time.
- *   A separate read still considers due rows whose bucket is null after upgrading or during a
- *   mixed-version deployment.
+ *   Separate reads consider ready legacy tasks without a bucket.
  * - Duplicate-key detection in [schedule] uses SQLite's `SQLITE_CONSTRAINT` (primary result code
  *   19) rather than MySQL's [java.sql.SQLIntegrityConstraintViolationException]. See
  *   [isUniqueConstraintViolation].
@@ -166,8 +165,8 @@ class SqliteScheduler
                 val insertSql =
                     "INSERT INTO $schedulerTasksTable (task_id, owner, run_after, payload, type," +
                         " dedup_token, execution_timeout_secs, status, retry_count," +
-                        " should_refresh_payload, version,created_at, updated_at, task_bucket) VALUES (?, ?, ?, ?," +
-                        " ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                        " should_refresh_payload, version,created_at, updated_at, queue_name, task_bucket) VALUES (?, ?, ?, ?," +
+                        " ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
                 val now = clock.instant().truncatedTo(ChronoUnit.MILLIS)
                 val runAfter =
                     (request.runAfter ?: Instant.EPOCH).truncatedTo(ChronoUnit.MILLIS)
@@ -188,6 +187,7 @@ class SqliteScheduler
                             ps.setInt(++i, 1) // version
                             ps.setTimestamp(++i, Timestamp.from(now)) // created_at
                             ps.setTimestamp(++i, Timestamp.from(now)) // updated_at
+                            ps.setString(++i, request.queue)
                             ps.setInt(++i, bucketPartitioner.hashToBucket(request.id))
                             val rowsInserted = ps.executeUpdate()
                             if (rowsInserted != 1) {
@@ -205,6 +205,7 @@ class SqliteScheduler
                                 .executionTimeout(Duration.ofSeconds(request.executionTimeout.seconds))
                                 .shouldRefreshPayload(true)
                                 .version(1)
+                                .queue(request.queue)
                                 .build()
                         }
                     }
@@ -217,19 +218,55 @@ class SqliteScheduler
             }
         }
 
-        override fun <T> fetch(limit: Int): List<Task<T>> = transactionManager.retryOnTransientLockContention { fetchOnce(limit) }
+        override fun <T> fetch(limit: Int): List<Task<T>> = fetch(limit, null, null)
 
         override fun <T> fetch(
             limit: Int,
             partition: BucketRange?
+        ): List<Task<T>> = fetch(limit, partition, null)
+
+        override fun <T> fetch(
+            limit: Int,
+            partition: BucketRange?,
+            queue: String?,
         ): List<Task<T>> {
             if (partition == null) {
-                return fetch(limit)
+                return transactionManager.retryOnTransientLockContention { fetchOnce(limit, queue) }
             }
-            return transactionManager.retryOnTransientLockContention {
-                fetchPartitionedOnce(limit.coerceAtLeast(0), partition)
-            }
+            return transactionManager.retryOnTransientLockContention { fetchPartitionedOnce(limit.coerceAtLeast(0), partition, queue) }
         }
+
+        override fun dueQueues(): List<String> =
+            transactionManager.retryOnTransientLockContention {
+                val sql =
+                    "SELECT DISTINCT queue_name FROM $schedulerTasksTable " +
+                        "WHERE owner = ? AND status IN (?, ?) AND run_after <= ?"
+                try {
+                    transactionManager.getConnection().use { conn ->
+                        conn.autoCommit = true
+                        conn.prepareStatement(sql).use { ps ->
+                            metrics.timer(METRICS_COMPONENT, "dueQueuesTime").time().use { _ ->
+                                ps.setString(1, owner)
+                                ps.setString(2, Task.Status.PENDING.name)
+                                ps.setString(3, Task.Status.RUNNING.name)
+                                ps.setTimestamp(4, Timestamp.from(clock.instant()))
+                                val queues = java.util.ArrayList<String>()
+                                ps.executeQuery().use { rs ->
+                                    while (rs.next()) {
+                                        queues.add(rs.getString(1))
+                                    }
+                                }
+                                List.ofAll(queues)
+                            }
+                        }
+                    }
+                } catch (e: SQLException) {
+                    throw InternalError("Failed to list the queues with due tasks", e)
+                }
+            }
+
+        /** The SQL condition that keeps a fetch to one [queue], or nothing when no queue is given. */
+        private fun queueFilter(queue: String?): String = if (queue == null) "" else "AND queue_name = ? "
 
         /**
          * One attempt at [fetch]. Several Skipper instances sharing one SQLite database contend for
@@ -239,11 +276,15 @@ class SqliteScheduler
          * `UPDATE` (treating it like a lost optimistic race, so the task is left for the next fetch)
          * precisely so that a retry never discards leases already taken by this attempt.
          */
-        private fun <T> fetchOnce(limit: Int): List<Task<T>> {
+        private fun <T> fetchOnce(
+            limit: Int,
+            queue: String?,
+        ): List<Task<T>> {
             try {
                 val querySql =
                     "SELECT * FROM $schedulerTasksTable " +
                         "WHERE owner = ? AND status IN (?, ?) AND run_after <= ? " +
+                        queueFilter(queue) +
                         "ORDER BY RANDOM() LIMIT ?"
                 val updateSql =
                     "UPDATE $schedulerTasksTable SET status = ?, version = ?, run_after = ?, " +
@@ -263,6 +304,9 @@ class SqliteScheduler
                                 ps.setString(++i, Task.Status.PENDING.name)
                                 ps.setString(++i, Task.Status.RUNNING.name)
                                 ps.setTimestamp(++i, Timestamp.from(clock.instant()))
+                                if (queue != null) {
+                                    ps.setString(++i, queue)
+                                }
                                 ps.setInt(++i, limit)
                                 ps.executeQuery().use { rs ->
                                     while (rs.next()) {
@@ -289,6 +333,7 @@ class SqliteScheduler
         private fun <T> fetchPartitionedOnce(
             limit: Int,
             partition: BucketRange,
+            queue: String?,
         ): List<Task<T>> {
             try {
                 val updateSql =
@@ -301,11 +346,11 @@ class SqliteScheduler
                         try {
                             metrics.timer(METRICS_COMPONENT, "fetchPartitionedTime").time().use { _ ->
                                 val dueAt = Timestamp.from(clock.instant())
-                                val candidates = readPartitionCandidates<T>(conn, dueAt, partition, limit)
+                                val candidates = readPartitionCandidates<T>(conn, dueAt, partition, limit, queue)
                                 // A status-ordered index scan of legacy rows could otherwise keep
                                 // expired RUNNING tasks behind a steady backlog of PENDING tasks.
-                                candidates.addAll(readPartitionCandidates(conn, dueAt, partition, limit, Task.Status.PENDING))
-                                candidates.addAll(readPartitionCandidates(conn, dueAt, partition, limit, Task.Status.RUNNING))
+                                candidates.addAll(readPartitionCandidates(conn, dueAt, partition, limit, queue, Task.Status.PENDING))
+                                candidates.addAll(readPartitionCandidates(conn, dueAt, partition, limit, queue, Task.Status.RUNNING))
                                 candidates.shuffled().take(limit)
                             }
                         } catch (e: SQLException) {
@@ -326,29 +371,35 @@ class SqliteScheduler
             dueAt: Timestamp,
             partition: BucketRange,
             limit: Int,
+            queue: String?,
             legacyStatus: Task.Status? = null,
         ): java.util.ArrayList<Candidate<T>> {
             val sql =
                 if (legacyStatus == null) {
                     "SELECT * FROM $schedulerTasksTable WHERE owner = ? AND run_after <= ? " +
+                        queueFilter(queue) +
                         "AND status IN (?, ?) AND task_bucket >= ? AND task_bucket < ? ORDER BY RANDOM() LIMIT ?"
                 } else {
                     // A LIMIT before hashing can hide eligible rows behind other partitions' work.
                     "SELECT * FROM $schedulerTasksTable WHERE owner = ? AND run_after <= ? " +
-                        "AND status = ? AND task_bucket IS NULL"
+                        queueFilter(queue) + "AND status = ? AND task_bucket IS NULL"
                 }
             val candidates = java.util.ArrayList<Candidate<T>>()
             conn.prepareStatement(sql).use { ps ->
-                ps.setString(1, owner)
-                ps.setTimestamp(2, dueAt)
+                var i = 0
+                ps.setString(++i, owner)
+                ps.setTimestamp(++i, dueAt)
+                if (queue != null) {
+                    ps.setString(++i, queue)
+                }
                 if (legacyStatus == null) {
-                    ps.setString(3, Task.Status.PENDING.name)
-                    ps.setString(4, Task.Status.RUNNING.name)
-                    ps.setInt(5, partition.startInclusive)
-                    ps.setInt(6, partition.endExclusive)
-                    ps.setInt(7, limit)
+                    ps.setString(++i, Task.Status.PENDING.name)
+                    ps.setString(++i, Task.Status.RUNNING.name)
+                    ps.setInt(++i, partition.startInclusive)
+                    ps.setInt(++i, partition.endExclusive)
+                    ps.setInt(++i, limit)
                 } else {
-                    ps.setString(3, legacyStatus.name)
+                    ps.setString(++i, legacyStatus.name)
                 }
                 ps.executeQuery().use { rs ->
                     while (candidates.size != limit && rs.next()) {
@@ -646,6 +697,7 @@ class SqliteScheduler
                     .executionTimeout(Duration.ofSeconds(rs.getInt("execution_timeout_secs").toLong()))
                     .shouldRefreshPayload(rs.getBoolean("should_refresh_payload"))
                     .version(rs.getInt("version"))
+                    .queue(rs.getString("queue_name"))
                     .build()
             } catch (
                 @Suppress("TooGenericExceptionCaught") `$ex`: Throwable
