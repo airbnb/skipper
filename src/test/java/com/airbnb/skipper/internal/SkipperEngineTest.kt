@@ -901,6 +901,8 @@ class SkipperEngineTest {
     fun testForceDeleteWorkflow_removesAPendingCompensationTaskToo() {
         val instance = TestUtils.getWorkflowInstance().toBuilder().status(WorkflowInstance.Status.CANCELLED).build()
         whenever(mockWorkflowStore.getWorkflow(any<String>())).thenReturn(Option.of(instance))
+        whenever(mockWorkflowStore.getTimers(any<String>())).thenReturn(io.vavr.collection.List.empty())
+        whenever(mockPersistentScheduler.getTask<Any>(any<String>())).thenReturn(Option.none())
         val executionTask = getTestTask(instance)
         val compensationTask = getTestTask(instance).toBuilder().id("${instance.workflowId}-compensation").build()
         whenever(mockPersistentScheduler.getTask<Any>(eq(instance.workflowId))).thenReturn(Option.of(executionTask as Task<Any>))

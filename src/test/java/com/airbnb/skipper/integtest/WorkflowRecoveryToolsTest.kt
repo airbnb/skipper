@@ -11,7 +11,6 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
-import org.junit.jupiter.api.Disabled
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.parallel.Execution
@@ -204,7 +203,6 @@ class WorkflowRecoveryToolsTest {
 
     @Test
     @Timeout(value = 2, unit = TimeUnit.MINUTES)
-    @Disabled("a positional pivot also matches a named checkpoint of the same action method, so the rewind goes back too far")
     fun rewindingToAPositionalCheckpointLeavesAnEarlierNamedCheckpointOfTheSameActionAlone() {
         env.backend.takeDown("ship")
         val id = env.newId("failed")

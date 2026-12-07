@@ -9,7 +9,6 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
-import org.junit.jupiter.api.Disabled
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.parallel.Execution
@@ -78,7 +77,6 @@ class DeadLetterQueueTest {
 
     @Test
     @Timeout(value = 2, unit = TimeUnit.MINUTES)
-    @Disabled("Task.statusMessage is always null: the schedulers store the reason but never read it back")
     fun aDeadLetteredTaskCarriesTheReasonItWasGivenUp() {
         val id = deadLetterAWorkflow()
 

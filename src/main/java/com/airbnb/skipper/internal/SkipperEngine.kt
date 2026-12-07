@@ -159,7 +159,7 @@ open class SkipperEngine
                     scheduleExecution(workflowInstance, inProcessExecution)
                 }
                 if (request.executionTimeout != null) {
-                    val timeoutTaskId = String.format("%s:timeout", workflowInstance.workflowId)
+                    val timeoutTaskId = executionTimeoutTaskId(workflowInstance.workflowId)
                     val executionTimeout = now.instant().plus(request.executionTimeout)
                     scheduler.schedule(
                         ScheduleRequest.builder<String>()
@@ -772,8 +772,12 @@ open class SkipperEngine
             if (!instance.status.isTerminal()) {
                 cancelWorkflow(workflowId, "Force-deleted by admin")
             }
-            // Remove from scheduler (if still present), including a pending compensation
-            for (taskId in listOf(workflowId, compensationTaskId(workflowId))) {
+            // Remove every task of the workflow that is still in the scheduler: its execution, a
+            // pending compensation, its execution timeout and one per timer.
+            val taskIds =
+                listOf(workflowId, compensationTaskId(workflowId), executionTimeoutTaskId(workflowId)) +
+                    workflowStore.getTimers(workflowId).map { it.getUniqueId() }
+            for (taskId in taskIds) {
                 val task = persistentScheduler.getTask<Any>(taskId)
                 if (task.isDefined) {
                     persistentScheduler.remove(task.get())
@@ -868,6 +872,9 @@ open class SkipperEngine
 
             /** Id of the compensation task of [workflowId]; one per workflow. */
             fun compensationTaskId(workflowId: String): String = "$workflowId-compensation"
+
+            /** Id of the execution timeout task of [workflowId]; one per workflow. */
+            fun executionTimeoutTaskId(workflowId: String): String = "$workflowId:timeout"
 
             private const val METRICS_COMPONENT =
                 "tempoEngine" // Legacy name kept for metric continuity

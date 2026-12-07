@@ -17,7 +17,6 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
-import org.junit.jupiter.api.Disabled
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.parallel.Execution
@@ -115,7 +114,6 @@ class WorkflowCancelAndDeleteTest {
 
     @Test
     @Timeout(value = 2, unit = TimeUnit.MINUTES)
-    @Disabled("deleting a workflow leaves its timer tasks and its execution timeout task in the scheduler until they come due")
     fun deletingAWaitingWorkflowLeavesNoSchedulerTaskBehind() {
         val id = startWaitingWithExecutionTimeout()
         val timerTaskId = env.timers(id).single().getUniqueId()
