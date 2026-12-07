@@ -23,7 +23,6 @@ import javax.inject.Inject
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
-import org.junit.jupiter.api.Disabled
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.assertThrows
@@ -244,10 +243,6 @@ class CallbackHandlerTest {
         assertThat(basicHandler.callbacks()).doesNotContain("onSuccess", "onNonRetryableError")
     }
 
-    @Disabled(
-        "Suspected engine bug: a throwing onRetriesExhausted (the interface default) reruns the workflow, so the " +
-            "exhausted action runs again on every notification retry until the task is dead-lettered",
-    )
     @Test
     fun aThrowingOnRetriesExhaustedDoesNotRunTheExhaustedActionAgain() {
         assertThrows<RetriesExhaustedError> {
