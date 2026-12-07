@@ -155,8 +155,13 @@ def normalise(workflow, event, header, action):
     for task_id, r in state["tasks"].items():
         rows[workflow.task_index(task_id)] = {"st": r["st"], "ver": r["ver"], "rc": r["rc"], "cls": cls(task_id, r)}
     wf = state["wf"]
-    if action == "SignalStart" and wf and wf["st"] in SIGNAL_REFUSED:
-        action = "SignalRejected"   # runSignal throws TerminalWorkflowError before touching anything
+    if action == "SignalStart" and (not wf or wf["st"] in SIGNAL_REFUSED):
+        # runSignal throws before touching anything: the workflow is missing, finished or compensating.
+        action = "SignalRejected"
+    if action == "WfPersist" and wf and wf["st"] == "WAITING" and "ACTIVE" not in state["timers"].values():
+        # Every wait has a timer of its own. Parking with none ACTIVE means a wait was given the id
+        # of an earlier timer, which the API forbids and the model does not describe.
+        raise OutOfScope("a wait reused the id of an earlier timer")
     return {
         "act": action,
         "seq": event["seq"],
@@ -171,6 +176,38 @@ def normalise(workflow, event, header, action):
 def durable(e):
     """What a write can change in the model: everything but run_after classes."""
     return (e["wf"], e["timers"], {k: (r["st"], r["ver"], r["rc"]) for k, r in e["rows"].items()})
+
+
+def settle_signals(events):
+    """Relabels signals that changed nothing, and refuses a trace with overlapping signals.
+
+    The model sends one signal at a time, and each one it starts is saved. Two cases fall outside
+    that and are told apart by the thread that sent the signal:
+      1. A signal whose handler failed. The engine reads the workflow and writes nothing, exactly
+         as for a refused signal, so its start becomes SignalRejected.
+      2. A signal started while another thread's signal was between its read and its schedule.
+         The model cannot interleave them, so the workflow is out of scope.
+    """
+    signal_acts = ("SignalStart", "SignalPersist", "SignalSched")
+    by_thread = {}
+    for i, e in enumerate(events):
+        if e["act"] in signal_acts:
+            by_thread.setdefault(e["thread"], []).append(i)
+    spans = []
+    for indexes in by_thread.values():
+        for n, i in enumerate(indexes):
+            if events[i]["act"] != "SignalStart":
+                continue
+            following = [events[j]["act"] for j in indexes[n + 1:]]
+            if not following or following[0] != "SignalPersist":
+                events[i]["act"] = "SignalRejected"
+                continue
+            last = indexes[n + 2] if following[1:2] == ["SignalSched"] else indexes[n + 1]
+            spans.append((i, last))
+    spans.sort()
+    for (_, end), (start, _) in zip(spans, spans[1:]):
+        if start < end:
+            raise OutOfScope("signals were sent at the same time")
 
 
 def tla_string(s):
@@ -251,7 +288,15 @@ def convert(path, out_dir):
             continue
         previous = workflow.events[-1] if workflow.events else None
         e["noop"] = durable(e) == (durable(previous) if previous else durable_initial())
+        e["thread"] = event.get("thread")
         workflow.events.append(e)
+
+    for wid, workflow in workflows.items():
+        if wid not in skipped:
+            try:
+                settle_signals(workflow.events)
+            except OutOfScope as reason:
+                skipped[wid] = str(reason)
 
     base = os.path.splitext(os.path.basename(path))[0]
     for wid, workflow in workflows.items():
