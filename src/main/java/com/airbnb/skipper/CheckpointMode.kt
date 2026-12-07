@@ -4,7 +4,10 @@ package com.airbnb.skipper
  * Enum representing the different modes of checkpointing that can be applied to an action method.
  */
 enum class CheckpointMode {
-    /** No checkpointing will be performed after the execution of the action method. */
+    /**
+     * Intended to skip checkpointing of the action method. It is not implemented as such: the action
+     * is checkpointed exactly as with [EVENTUAL_CHECKPOINT], so it is not executed again on replay.
+     */
     NO_CHECKPOINT,
 
     /**

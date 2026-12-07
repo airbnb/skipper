@@ -47,6 +47,7 @@ import org.mockito.kotlin.whenever
 class JdbcClusterPartitioningIntegrationTest {
     private val tenant = "partition-test-" + UUID.randomUUID()
     private val processedBy = ConcurrentHashMap<String, String>()
+    private val processedTwice = ConcurrentHashMap.newKeySet<String>()
     private val instances = ArrayList<Instance>()
     private val counters = ConcurrentHashMap<String, Long>()
 
@@ -114,6 +115,7 @@ class JdbcClusterPartitioningIntegrationTest {
         }
 
         awaitCondition(Duration.ofSeconds(30)) { processedBy.size == TASK_COUNT }
+        assertTrue(processedTwice.isEmpty(), "tasks processed more than once: $processedTwice")
 
         val partitioner = BucketPartitioner()
         val ranges = members.toJavaList().associateWith { partitioner.getBucketRangeForMember(it, members) }
@@ -148,7 +150,12 @@ class JdbcClusterPartitioningIntegrationTest {
                     task: Task<*>,
                     executorService: ExecutorService,
                 ): CompletableFuture<Option<Instant>> {
-                    processedBy[task.id] = memberName
+                    // A task handed to a second instance is recorded rather than overwritten, so the
+                    // test can tell "each task ran on one instance" from "the last one to run it".
+                    val earlier = processedBy.putIfAbsent(task.id, memberName)
+                    if (earlier != null) {
+                        processedTwice.add("${task.id}: $earlier, then $memberName")
+                    }
                     return CompletableFuture.completedFuture(Option.none())
                 }
             }
