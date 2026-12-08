@@ -18,15 +18,21 @@ import com.airbnb.skipper.internal.storage.WorkflowStore
 import com.airbnb.skipper.internal.storage.mysql.MySqlWorkflowStore
 import com.airbnb.skipper.internal.storage.sqlite.SqliteWorkflowStore
 import com.airbnb.skipper.testutils.MySqlTestSetupExtension
+import com.airbnb.skipper.testutils.MysqlDB4jEnv
 import com.airbnb.skipper.testutils.SqliteTestSetupExtension
 import com.airbnb.skipper.testutils.TestRequestContext
 import com.airbnb.skipper.testutils.TestRuntime
 import io.vavr.control.Either
 import java.time.Duration
 import java.time.Instant
+import java.util.UUID
 import javax.sql.DataSource
 import org.assertj.core.api.Assertions.assertThat
+import org.flywaydb.core.Flyway
+import org.flywaydb.core.internal.util.jdbc.DriverDataSource
 import org.junit.jupiter.api.Test
+import org.mariadb.jdbc.MariaDbDataSource
+import org.sqlite.SQLiteDataSource
 
 /**
  * Cross-backend, end-to-end proof that [SkipperConfig.tablePrefix] is applied consistently across
@@ -35,8 +41,7 @@ import org.junit.jupiter.api.Test
  *
  * The matrix is 2 backends (real in-memory SQLite, real MySQL) × 2 prefixes
  * (`skipper_`, `tempo_`) = 4 combinations. Each combination:
- *  1. bootstraps a fresh schema with the prefix-aware setup extension **constructed with that
- *     prefix**;
+ *  1. bootstraps a fresh database of its own and migrates it with that prefix;
  *  2. builds the store + scheduler from a [TestRuntime] whose [SkipperConfig.tablePrefix] is that
  *     same prefix (so `.Factory().create(config)` threads the prefix into every query);
  *  3. exercises representative CRUD across all five Skipper entities (workflow instance, action
@@ -44,17 +49,11 @@ import org.junit.jupiter.api.Test
  *  4. asserts against the DB catalog that only the `<prefix>*` tables exist and the other prefix's
  *     tables do NOT — the load-bearing negative assertion that the prefix is genuinely applied.
  *
- * ### Why the extensions are instantiated directly instead of via `@ExtendWith`
- * [SqliteTestSetupExtension] / [MySqlTestSetupExtension] extend
- * [com.airbnb.skipper.testutils.OssSetupExtension], whose
- * `beforeAll` runs `setup()` exactly **once per extension class per JVM** and stores the created
- * `DataSource` in a **shared static** (`DB_DATA_SOURCE`). Registering the same extension class
- * twice with different prefixes would therefore bootstrap only the first prefix. Instead, each
- * combination constructs the extension with its prefix, calls `setup()`, and immediately captures
- * the freshly-created `DataSource`. Because every combination gets its own fresh database that
- * contains *only* its prefix's tables, the negative assertion is meaningful. Each `@Test` is fully
- * self-contained (bootstrap → capture → build → CRUD → catalog), so method execution order does
- * not matter.
+ * ### Why the setup extensions are not used
+ * [SqliteTestSetupExtension] / [MySqlTestSetupExtension] set up one database per JVM and keep it in
+ * shared statics that every other test class reads. Calling their `setup()` here would replace that
+ * database for the classes that run afterwards. Each combination therefore creates its own
+ * database, touches no shared state, and closes the database when it is done.
  */
 class TablePrefixIntegrationTest {
     @Test
@@ -81,36 +80,66 @@ class TablePrefixIntegrationTest {
         prefix: String,
         otherPrefix: String
     ) {
-        val extension = SqliteTestSetupExtension(prefix)
-        extension.setup()
-        val dataSource = SqliteTestSetupExtension.DB_DATA_SOURCE!!
+        val dataSource = SQLiteDataSource()
+        dataSource.url = "jdbc:sqlite:file:" + UUID.randomUUID() + "?mode=memory&cache=shared"
+        // A shared in-memory database lives only while a connection to it is open.
+        dataSource.connection.use {
+            migrate(dataSource, "classpath:db/sqlite", prefix)
 
-        val deps = TestRuntime()
-        deps.config.tablePrefix = prefix
-        deps.config.sqliteDataSource = dataSource
-        deps.config.workflowStore = SqliteWorkflowStore.Factory()
-        deps.config.scheduler = SqliteScheduler.Factory()
+            val deps = TestRuntime()
+            deps.config.tablePrefix = prefix
+            deps.config.sqliteDataSource = dataSource
+            deps.config.workflowStore = SqliteWorkflowStore.Factory()
+            deps.config.scheduler = SqliteScheduler.Factory()
 
-        exerciseAllFiveEntities(deps.workflowStore, deps.scheduler)
-        assertOnlyPrefixedTablesExist(dataSource, SQLITE_LIST_TABLES_SQL, prefix, otherPrefix)
+            exerciseAllFiveEntities(deps.workflowStore, deps.scheduler)
+            assertOnlyPrefixedTablesExist(dataSource, SQLITE_LIST_TABLES_SQL, prefix, otherPrefix)
+        }
     }
 
     private fun verifyMysql(
         prefix: String,
         otherPrefix: String
     ) {
-        val extension = MySqlTestSetupExtension(prefix)
-        extension.setup()
-        val dataSource = MySqlTestSetupExtension.DB_DATA_SOURCE!!
+        val server = MysqlDB4jEnv(MySqlTestSetupExtension.DB_NAME)
+        server.start()
+        try {
+            migrate(
+                DriverDataSource(
+                    ClassLoader.getSystemClassLoader(),
+                    "com.mysql.jdbc.Driver",
+                    server.mysqlJdbcUrl,
+                    "root",
+                    ""
+                ),
+                "classpath:db/migration",
+                prefix
+            )
+            val dataSource = MariaDbDataSource(server.mariaDbJdbcUrl + "?user=root")
 
-        val deps = TestRuntime()
-        deps.config.tablePrefix = prefix
-        deps.config.mySqlDataSource = dataSource
-        deps.config.workflowStore = MySqlWorkflowStore.Factory()
-        deps.config.scheduler = MySqlScheduler.Factory()
+            val deps = TestRuntime()
+            deps.config.tablePrefix = prefix
+            deps.config.mySqlDataSource = dataSource
+            deps.config.workflowStore = MySqlWorkflowStore.Factory()
+            deps.config.scheduler = MySqlScheduler.Factory()
 
-        exerciseAllFiveEntities(deps.workflowStore, deps.scheduler)
-        assertOnlyPrefixedTablesExist(dataSource, MYSQL_LIST_TABLES_SQL, prefix, otherPrefix)
+            exerciseAllFiveEntities(deps.workflowStore, deps.scheduler)
+            assertOnlyPrefixedTablesExist(dataSource, MYSQL_LIST_TABLES_SQL, prefix, otherPrefix)
+        } finally {
+            server.stop()
+        }
+    }
+
+    private fun migrate(
+        dataSource: DataSource,
+        location: String,
+        prefix: String
+    ) {
+        val flyway = Flyway()
+        flyway.setDataSource(dataSource)
+        flyway.setLocations(location)
+        flyway.setPlaceholders(mapOf("tablePrefix" to prefix))
+        flyway.migrate()
     }
 
     /**
