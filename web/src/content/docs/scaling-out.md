@@ -191,18 +191,19 @@ until a slot frees up, and that slot is then shared out by the next fetch.
 
 Tasks written before the upgrade are all in one queue named `default`, which shares with the
 workflow classes like any other queue until those tasks have run. Fair share needs the
-`V9__add_scheduler_task_queue` MySQL migration (see [Storage](/docs/storage/)); apply it before
-deploying the version that has it. Instances still on the previous version keep working against
+`V9__add_scheduler_task_queue` MySQL migration (see [Storage](/docs/storage/)). Instances still on the previous version keep working against
 the migrated table, and their tasks go to the `default` queue.
 
 Fair share is behind the `fair_share_fetch` feature key. The built-in feature gate has it on. If
 your service supplies its own `FeatureGate`, fair share is on only once that gate answers true for
 `fair_share_fetch`; until then fetches are the random sample and `schedulerQueueWeights` has no
-effect. Turning the key off goes back to the random sample. It
-only changes how tasks are fetched: this version reads and writes the `queue_name` column whatever
-the key says, so against a MySQL database without the migration no task can be scheduled or
-fetched, and the key does not help. The way out is to apply the migration or go back to the
-previous version.
+effect. Turning the key off goes back to the random sample.
+
+Against a MySQL table that has not had the migration, this version still schedules and fetches
+tasks: it checks for the `queue_name` column once at startup, logs a warning when it is missing,
+and then puts every task in the `default` queue and fetches the random sample, whatever the key
+says. Apply the migration and restart the instances to get fair share; an instance started before
+the migration keeps writing to the `default` queue until it restarts.
 
 | Metric | Meaning |
 |---|---|

@@ -30,7 +30,13 @@ class MySqlSchedulerCommitTest {
             whenever(it.executeUpdate()).thenReturn(1)
         }
     private val connection: Connection = mock<Connection>().also { whenever(it.prepareStatement(any())).thenReturn(statement) }
-    private val dataSource: DataSource = mock<DataSource>().also { whenever(it.connection).thenReturn(connection) }
+
+    // schedule opens its transaction first, then takes a second connection for the scheduler's one-off
+    // check of the table for the queue column.
+    private val schemaCheckConnection: Connection =
+        mock<Connection>().also { whenever(it.prepareStatement(any())).thenReturn(statement) }
+    private val dataSource: DataSource =
+        mock<DataSource>().also { whenever(it.connection).thenReturn(connection, schemaCheckConnection) }
 
     private val scheduler: MySqlScheduler =
         TestRuntime().let { deps ->
