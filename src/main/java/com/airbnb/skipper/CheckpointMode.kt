@@ -5,8 +5,17 @@ package com.airbnb.skipper
  */
 enum class CheckpointMode {
     /**
-     * Intended to skip checkpointing of the action method. It is not implemented as such: the action
-     * is checkpointed exactly as with [EVENTUAL_CHECKPOINT], so it is not executed again on replay.
+     * Intended to skip checkpointing of the action method, but not implemented that way: the action's
+     * result is still written with the workflow when the run ends, in the same write
+     * [EVENTUAL_CHECKPOINT] uses. That saved result only has an effect when the run stops short and
+     * the workflow is replayed later, which happens in two cases:
+     * 1. The run hits a retryable error.
+     * 2. The run reaches a conditional wait that is not fulfilled yet.
+     *
+     * In both cases the replay reuses the saved result instead of executing the action again,
+     * exactly as with [EVENTUAL_CHECKPOINT]. A workflow that completes in a single run is never
+     * replayed, so there the mode makes no observable difference. An action that has a compensation
+     * method is always treated as [EVENTUAL_CHECKPOINT].
      */
     NO_CHECKPOINT,
 
