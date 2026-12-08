@@ -50,15 +50,20 @@ import org.mockito.kotlin.whenever
  */
 @Execution(ExecutionMode.SAME_THREAD)
 class LostSignalOnHonoredLeaseTest {
-    /** Blocks the handler's WORKFLOW-task `remove` until the test says go. Everything else passes through. */
+    /**
+     * Blocks the handler's WORKFLOW-task `remove` until the test says go, and counts those removes.
+     * Everything else passes through.
+     */
     class PausingScheduler(
         private val delegate: Scheduler,
     ) : Scheduler by delegate {
         val removeReached = CountDownLatch(1)
         val proceed = CountDownLatch(1)
+        val workflowRemoves = AtomicInteger()
 
         override fun <T> remove(task: Task<T>) {
             if (task.type == Task.Type.WORKFLOW) {
+                workflowRemoves.incrementAndGet()
                 removeReached.countDown()
                 check(proceed.await(30, TimeUnit.SECONDS)) { "test never released the paused remove" }
             }
