@@ -202,17 +202,17 @@ process still run in memory straight away and are not held back by it. With
 until a slot frees up, and that slot is then shared out by the next fetch.</p>
 <p>Tasks written before the upgrade are all in one queue named <code>default</code>, which shares with the
 workflow classes like any other queue until those tasks have run. Fair share needs the
-<code>V9__add_scheduler_task_queue</code> MySQL migration (see <a href="/docs/storage/">Storage</a>); apply it before
-deploying the version that has it. Instances still on the previous version keep working against
+<code>V9__add_scheduler_task_queue</code> MySQL migration (see <a href="/docs/storage/">Storage</a>). Instances still on the previous version keep working against
 the migrated table, and their tasks go to the <code>default</code> queue.</p>
 <p>Fair share is behind the <code>fair_share_fetch</code> feature key. The built-in feature gate has it on. If
 your service supplies its own <code>FeatureGate</code>, fair share is on only once that gate answers true for
 <code>fair_share_fetch</code>; until then fetches are the random sample and <code>schedulerQueueWeights</code> has no
-effect. Turning the key off goes back to the random sample. It
-only changes how tasks are fetched: this version reads and writes the <code>queue_name</code> column whatever
-the key says, so against a MySQL database without the migration no task can be scheduled or
-fetched, and the key does not help. The way out is to apply the migration or go back to the
-previous version.</p>
+effect. Turning the key off goes back to the random sample.</p>
+<p>Against a MySQL table that has not had the migration, this version still schedules and fetches
+tasks: it checks for the <code>queue_name</code> column once at startup, logs a warning when it is missing,
+and then puts every task in the <code>default</code> queue and fetches the random sample, whatever the key
+says. Apply the migration and restart the instances to get fair share; an instance started before
+the migration keeps writing to the <code>default</code> queue until it restarts.</p>
 
 
 
