@@ -67,6 +67,32 @@ class MySqlScheduler
         private val fetchIndexHint: String =
             "/*+ USE_INDEX($schedulerTasksTable, ${tablePrefix}scheduler_task_index_by_owner_and_status) */"
 
+        // Whether the table has the `queue_name` column of the V9 migration. Checked once, so a table
+        // migrated while this process runs is only seen as migrated after a restart.
+        private val hasQueueColumn: Boolean by lazy { probeQueueColumn() }
+
+        private fun probeQueueColumn(): Boolean {
+            try {
+                transactionManager.getConnection().use { conn ->
+                    conn.prepareStatement("SELECT queue_name FROM $schedulerTasksTable WHERE 1 = 0").use { ps ->
+                        ps.executeQuery().close()
+                    }
+                }
+                return true
+            } catch (e: SQLException) {
+                if (e.errorCode != MYSQL_UNKNOWN_COLUMN_ERROR) {
+                    throw InternalError("Failed to check $schedulerTasksTable for the queue_name column", e)
+                }
+                log.warn(
+                    "{} has no queue_name column: every task is in the '{}' queue and fair share is off." +
+                        " Apply the V9__add_scheduler_task_queue migration and restart to turn it on.",
+                    schedulerTasksTable,
+                    Task.DEFAULT_QUEUE,
+                )
+                return false
+            }
+        }
+
         override fun <T> schedule(request: ScheduleRequest<T>): Task<T> =
             transactionManager.executeInsert { conn ->
                 val existingTask: Option<Task<T>> = getTaskForUpdate(request.id)
@@ -159,11 +185,15 @@ class MySqlScheduler
                     }
                 }
                 // If no task exists, then create a new one
+                val queue = if (hasQueueColumn) request.queue else Task.DEFAULT_QUEUE
                 val insertSql =
                     "INSERT INTO $schedulerTasksTable (task_id, owner, run_after, payload, type," +
                         " dedup_token, execution_timeout_secs, status, retry_count," +
-                        " should_refresh_payload, version,created_at, updated_at, queue_name) VALUES (?, ?, ?, ?," +
-                        " ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                        " should_refresh_payload, version,created_at, updated_at" +
+                        (if (hasQueueColumn) ", queue_name" else "") +
+                        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?" +
+                        (if (hasQueueColumn) ", ?" else "") +
+                        ")"
                 val now = clock.instant().truncatedTo(ChronoUnit.MILLIS)
                 val runAfter =
                     (request.runAfter ?: Instant.EPOCH).truncatedTo(ChronoUnit.MILLIS)
@@ -184,7 +214,9 @@ class MySqlScheduler
                             ps.setInt(++i, 1) // version
                             ps.setTimestamp(++i, Timestamp.from(now)) // created_at
                             ps.setTimestamp(++i, Timestamp.from(now)) // updated_at
-                            ps.setString(++i, request.queue)
+                            if (hasQueueColumn) {
+                                ps.setString(++i, queue)
+                            }
                             val rowsInserted = ps.executeUpdate()
                             if (rowsInserted != 1) {
                                 throw InternalError("failed to insert new task with id: " + request.id)
@@ -201,7 +233,7 @@ class MySqlScheduler
                                 .executionTimeout(Duration.ofSeconds(request.executionTimeout.seconds))
                                 .shouldRefreshPayload(true)
                                 .version(1)
-                                .queue(request.queue)
+                                .queue(queue)
                                 .build()
                         }
                     }
@@ -303,6 +335,9 @@ class MySqlScheduler
         ): VavrList<Task<T>> = fetch(limit, partition, null)
 
         override fun dueQueues(): VavrList<String> {
+            if (!hasQueueColumn) {
+                return VavrList.empty()
+            }
             val sql =
                 "SELECT DISTINCT queue_name FROM $schedulerTasksTable " +
                     "WHERE owner = ? AND status IN (?, ?) AND run_after <= ?"
@@ -333,7 +368,16 @@ class MySqlScheduler
         /** The SQL condition that keeps a fetch to one [queue], or nothing when no queue is given. */
         private fun queueFilter(queue: String?): String = if (queue == null) "" else "AND queue_name = ? "
 
+        /** The queue a fetch can be kept to: none when the table has no queue column to filter on. */
+        private fun filterableQueue(queue: String?): String? = if (hasQueueColumn) queue else null
+
         override fun <T> fetch(
+            limit: Int,
+            partition: BucketRange?,
+            queue: String?,
+        ): VavrList<Task<T>> = fetchFiltered(limit, partition, filterableQueue(queue))
+
+        private fun <T> fetchFiltered(
             limit: Int,
             partition: BucketRange?,
             queue: String?,
@@ -692,7 +736,7 @@ class MySqlScheduler
                     .executionTimeout(Duration.ofSeconds(rs.getInt("execution_timeout_secs").toLong()))
                     .shouldRefreshPayload(rs.getBoolean("should_refresh_payload"))
                     .version(rs.getInt("version"))
-                    .queue(rs.getString("queue_name"))
+                    .queue(if (hasQueueColumn) rs.getString("queue_name") else Task.DEFAULT_QUEUE)
                     .build()
             } catch (
                 @Suppress("TooGenericExceptionCaught") ex: Throwable
@@ -887,5 +931,6 @@ class MySqlScheduler
         companion object {
             private val log = LoggerFactory.getLogger(MySqlScheduler::class.java)
             private const val METRICS_COMPONENT = "mysqlScheduler"
+            private const val MYSQL_UNKNOWN_COLUMN_ERROR = 1054
         }
     }
