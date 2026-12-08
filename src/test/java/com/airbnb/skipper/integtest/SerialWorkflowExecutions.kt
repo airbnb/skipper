@@ -31,7 +31,6 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
-import org.mockito.kotlin.any
 import org.mockito.kotlin.whenever
 
 /**
@@ -424,7 +423,6 @@ class SerialWorkflowExecutions {
         workflowId = UUID.randomUUID().toString()
         helper = TestHelper(deps.getSkipperEngine(), deps.getScheduler(), workflowId)
 
-        whenever(deps.featureGate.isEnabled(any())).thenReturn(true)
         whenever(deps.featureGate.isEnabled(FeatureGate.Keys.CREATE_EXISTING_WORKFLOW_IS_NOOP))
             .thenReturn(true)
         whenever(

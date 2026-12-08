@@ -943,6 +943,14 @@ abstract class BaseWorkflowIntegTest {
 
         open fun customizeDeps(deps: TestRuntime) {}
 
+        /** Turns on the two opt-in gates for cancelling a workflow while it is executing. */
+        protected fun enableInFlightCancellation(deps: TestRuntime) {
+            whenever(deps.featureGate.isEnabled(FeatureGate.Keys.INFLIGHT_CANCELLATION_CHECKPOINTS))
+                .thenReturn(true)
+            whenever(deps.featureGate.isEnabled(FeatureGate.Keys.INFLIGHT_CANCELLATION_INTERRUPT))
+                .thenReturn(true)
+        }
+
         @BeforeEach
         open fun setUp() {
             // Reset the process-global MutableClock singleton so each test starts from a clean clock.
@@ -950,10 +958,10 @@ abstract class BaseWorkflowIntegTest {
             // coroutine TripBooking example) leak in and break timer/wait-based assertions here.
             MutableClock.resetInstance()
             deps = createTestRuntime()
-            // All gate stubbing happens before schedulerManager.start(): stubbing a mock that another
-            // thread is invoking can attach the stub to the wrong invocation. Suites override
-            // specific keys in customizeDeps.
-            whenever(deps.featureGate.isEnabled(any())).thenReturn(true)
+            // Every gate is at its declared default (see TestRuntime), the configuration a new
+            // adopter runs. A suite that tests an opt-in feature turns its gate on in customizeDeps,
+            // which runs before schedulerManager.start(): stubbing a mock that another thread is
+            // invoking can attach the stub to the wrong invocation.
             testClient = mock()
             callbackHandler = mock()
 
@@ -1460,6 +1468,7 @@ abstract class BaseWorkflowIntegTest {
     @Nested
     inner class TestsWithCompensateCheckpointModes : SuiteBase() {
         override fun customizeDeps(deps: TestRuntime) {
+            enableInFlightCancellation(deps)
             deps.clock = Clock.systemUTC()
             deps.config.defaultCheckpointMode = CheckpointMode.EVENTUAL_CHECKPOINT
         }
@@ -1509,8 +1518,8 @@ abstract class BaseWorkflowIntegTest {
         @Test
         fun testInflightCancelMidCompensableWorkflowStopsNextActionAndSkipsCompensation() {
             // Cancelled while the first (compensable) action runs: the caller gets the recorded
-            // CancelledWorkflow, the next action never starts, no compensation runs. The gate is on
-            // via SuiteBase's blanket isEnabled stub.
+            // CancelledWorkflow, the next action never starts, no compensation runs. The suite turns
+            // the in-flight cancellation gates on in customizeDeps.
             val workflow = workflowFactory<CompensationWorkflow>(workflowId)
             // Make the first action's execution cancel the workflow mid-flight, simulating a cancel
             // request that lands after action 1 ran but before action 2's boundary.
@@ -1600,6 +1609,7 @@ abstract class BaseWorkflowIntegTest {
     @Nested
     inner class TestCompensateOnCancel : SuiteBase() {
         override fun customizeDeps(deps: TestRuntime) {
+            enableInFlightCancellation(deps)
             deps.clock = Clock.systemUTC()
             deps.config.defaultCheckpointMode = CheckpointMode.EVENTUAL_CHECKPOINT
             deps.config.compensationRetryStrategy = FixedRetryStrategy(Duration.ZERO, 1)
@@ -1747,6 +1757,7 @@ abstract class BaseWorkflowIntegTest {
     @Nested
     inner class TestCompensateOnCancelPastMaxRetries : SuiteBase() {
         override fun customizeDeps(deps: TestRuntime) {
+            enableInFlightCancellation(deps)
             deps.clock = Clock.systemUTC()
             deps.config.defaultCheckpointMode = CheckpointMode.EVENTUAL_CHECKPOINT
             deps.config.schedulerTaskMaxRetries = 2
@@ -1888,6 +1899,7 @@ abstract class BaseWorkflowIntegTest {
         private val compensationFails = AtomicBoolean(true)
 
         override fun customizeDeps(deps: TestRuntime) {
+            enableInFlightCancellation(deps)
             deps.clock = Clock.systemUTC()
             deps.config.workflowOptions = WorkflowOptions(executionTimeout = Duration.ofSeconds(5))
             deps.config.defaultCheckpointMode = CheckpointMode.EVENTUAL_CHECKPOINT
@@ -2070,6 +2082,7 @@ abstract class BaseWorkflowIntegTest {
     @Nested
     inner class TestInflightInterrupt : SuiteBase() {
         override fun customizeDeps(deps: TestRuntime) {
+            enableInFlightCancellation(deps)
             deps.clock = Clock.systemUTC()
             deps.config.inflightCancellationPollInterval = Duration.ofMillis(200)
         }
