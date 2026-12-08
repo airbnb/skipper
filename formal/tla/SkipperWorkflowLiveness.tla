@@ -323,24 +323,30 @@ WfRearm(p) ==
               /\ SetW(p, [wk[p] EXCEPT !.miss = @ \ {k}])
     /\ UNCHANGED <<wf, tm, cpc, lq, spc, sRead, sigSent, faults, renewals, requeues, starts>>
 
-(* TimerTaskHandler: defer while the workflow task holds a lease, else expire the timer *)
-(* (idempotent) and schedule the workflow. A cancelled or missing timer is dropped.     *)
+(* TimerTaskHandler: while the workflow task holds a lease that is not yet due, defer *)
+(* the timer. Each deferral sets the timer's retry count to zero (unversioned), so     *)
+(* waiting never sends it to the DLQ. Otherwise expire the timer (idempotent) and      *)
+(* schedule the workflow. A cancelled or missing timer is dropped.                     *)
+WorkflowLeaseAhead(r) == ActiveLease(r) /\ r.ra # DUE
+
 TmExec(p) ==
     /\ wk[p].pc = "tm_exec"
     /\ LET k == wk[p].held.id IN
-       CASE ActiveLease(row[WF]) ->
+       CASE WorkflowLeaseAhead(row[WF]) ->
+                /\ row' = [row EXCEPT ![k].rc = 0]
                 /\ SetW(p, [wk[p] EXCEPT !.pc = "finish", !.fop = "retry", !.fra = SOON])
                 /\ UNCHANGED tm
          [] tm[k] = "ACTIVE" ->
                 /\ tm' = [tm EXCEPT ![k] = "EXPIRED"]
                 /\ SetW(p, [wk[p] EXCEPT !.pc = "tm_sched"])
+                /\ UNCHANGED row
          [] tm[k] = "EXPIRED" ->
                 /\ SetW(p, [wk[p] EXCEPT !.pc = "tm_sched"])
-                /\ UNCHANGED tm
+                /\ UNCHANGED <<tm, row>>
          [] OTHER ->
                 /\ SetW(p, [wk[p] EXCEPT !.pc = "finish", !.fop = "remove"])
-                /\ UNCHANGED tm
-    /\ UNCHANGED <<wf, row, cpc, lq, spc, sRead, sigSent, faults, renewals, requeues, starts>>
+                /\ UNCHANGED <<tm, row>>
+    /\ UNCHANGED <<wf, cpc, lq, spc, sRead, sigSent, faults, renewals, requeues, starts>>
 
 TmSched(p) ==
     /\ wk[p].pc = "tm_sched"
