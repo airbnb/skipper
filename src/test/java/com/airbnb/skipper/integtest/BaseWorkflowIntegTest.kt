@@ -18,6 +18,7 @@ import com.airbnb.skipper.RetryStrategy
 import com.airbnb.skipper.RetryableError
 import com.airbnb.skipper.SignalMethod
 import com.airbnb.skipper.StateField
+import com.airbnb.skipper.TerminalWorkflowError
 import com.airbnb.skipper.Timer
 import com.airbnb.skipper.Workflow
 import com.airbnb.skipper.WorkflowCallbackHandler
@@ -57,10 +58,12 @@ import java.util.concurrent.CompletionException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.locks.LockSupport
 import javax.inject.Inject
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.BeforeEach
@@ -88,6 +91,10 @@ import org.mockito.kotlin.whenever
  * (MySQL, SQLite, ...) by extending this class and applying the appropriate test setup extension and,
  * if needed, overriding [createTestRuntime] to configure the runtime.
  */
+
+/** How many times [BaseWorkflowIntegTest.SampleWorkflow.longRunningWorkflow] has started. */
+private val longRunningWorkflowRuns = AtomicInteger()
+
 @ExperimentalCoroutinesApi
 @Execution(ExecutionMode.SAME_THREAD)
 abstract class BaseWorkflowIntegTest {
@@ -254,6 +261,7 @@ abstract class BaseWorkflowIntegTest {
 
         @WorkflowMethod
         fun longRunningWorkflow(durationInSecs: Int): CompletableFuture<Void> {
+            longRunningWorkflowRuns.incrementAndGet()
             LockSupport.parkNanos(durationInSecs * 1_000_000_000L)
             return CompletableFuture.completedFuture(null)
         }
@@ -1068,9 +1076,11 @@ abstract class BaseWorkflowIntegTest {
         @Test
         fun testNonBlockingInvokeCompletableFutureWorkflowMethod() {
             val workflow = workflowFactory<SampleWorkflow>(workflowId)
-            workflow.failingWorkflow()
-            // This is a non-blocking call, so even if the underlying workflow execution will fail, the test will not fail
-            // because we are not blocking on the result.
+            // This is a non-blocking call: the workflow fails, but the call returns a future instead
+            // of throwing, and the failure is on the future and in the stored instance.
+            val result = workflow.failingWorkflow()
+            helper.waitForWorkflowToReachStatus(WorkflowInstance.Status.ERROR)
+            assertThatThrownBy { result.join() }.hasCauseInstanceOf(NonRetryableError::class.java)
         }
 
         @Test
@@ -1297,21 +1307,6 @@ abstract class BaseWorkflowIntegTest {
             assertThat(secondTimer.status).isEqualTo(Timer.Status.CANCELLED)
         }
 
-        // TODO: remove this test once these feature gates are completely ramped up.
-        @Test
-        fun testWaitingWorkflowWhenFeatureGatesTurnedOn() {
-            val workflowId = workflowId
-            val workflow = workflowFactory<SampleWorkflow>(workflowId)
-            workflow.waitingWorkflow("test")
-            helper.expectWorkflowToWait()
-            // Now, let's signal the workflow to proceed
-            workflow.updateShouldProceed(true)
-            helper.waitForWorkflowToComplete()
-            assertEquals("Waiting workflow executed", workflow.waitingWorkflow("test").join())
-            // Verify that the workflow execution task has been removed from the scheduler
-            helper.waitForExecutionFlowToFinish()
-        }
-
         @Test
         fun testWaitingWorkflowWhenWaitExpiresBeforeCompleted() {
             val workflow = workflowFactory<SampleWorkflow>(workflowId)
@@ -1364,6 +1359,10 @@ abstract class BaseWorkflowIntegTest {
             }
             assertThat(e.cause).isInstanceOf(ApplicationError::class.java)
             assertThat(e.message).contains("Signal that throws")
+            // The failed signal does not end the workflow: a later signal still completes it.
+            workflow.updateShouldProceed(true)
+            helper.waitForWorkflowToComplete()
+            assertEquals("Waiting workflow executed", workflow.waitingWorkflow("test").join())
         }
 
         @Test
@@ -1391,6 +1390,12 @@ abstract class BaseWorkflowIntegTest {
             val cancelledWorkflow = workflow.cancelWorkflowInstance("cancel workflow")
             helper.waitForWorkflowToReachStatus(WorkflowInstance.Status.CANCELLED)
             assertThat(cancelledWorkflow.status).isEqualTo(WorkflowInstanceStatusView.CANCELLED)
+            // The reason is stored as the result, and a cancelled workflow takes no more signals.
+            val stored = workflowStore.getWorkflow(workflowId).get()
+            assertThat(stored.flattenResult()!!.error).isInstanceOf(CancelledWorkflow::class.java)
+            assertThat(stored.flattenResult()!!.error!!.message).contains("cancel workflow")
+            assertThrows<TerminalWorkflowError> { workflow.updateShouldProceed(true) }
+            assertThat(workflowStore.getWorkflow(workflowId).get().status).isEqualTo(WorkflowInstance.Status.CANCELLED)
         }
 
         @Test
@@ -1479,11 +1484,6 @@ abstract class BaseWorkflowIntegTest {
             clearInvocations(testClient)
         }
 
-        @Disabled(
-            "Transaction-scope violation when IMMEDIATE_CHECKPOINT compensation runs outside the Guice-managed lifecycle. " +
-                "Same test passes in CompensationTest (which uses Guice). " +
-                "Tracked for fix when the TestRuntime integration is improved."
-        )
         @Test
         fun testCompensateWithImmediateCheckpointMode() {
             val workflow = workflowFactory<CompensationWorkflow>(workflowId)
@@ -1874,7 +1874,6 @@ abstract class BaseWorkflowIntegTest {
             verify(mockCallbackHandler, times(1)).onWorkflowTimeout(any())
         }
 
-        @Disabled("This is a slow test. Run manually as needed")
         @Test
         fun testWorkflowTimeoutBeforeTimerExecutes() {
             val workflow = workflowFactory<SampleWorkflow>(
@@ -1885,12 +1884,12 @@ abstract class BaseWorkflowIntegTest {
             workflow.waitingWorkflow("test")
             helper.waitForWorkflowToReachStatus(WorkflowInstance.Status.TIMEOUT)
             verify(mockCallbackHandler, times(1)).onWorkflowTimeout(any())
-            // Let's wait 5 seconds, which should be enough for the wait inside the workflow to timeout.
-            helper.waitFor(5000)
+            // The wait inside the workflow has its own timer, which comes due after the workflow has
+            // timed out. Wait until it has been handled and nothing is left in the scheduler.
+            helper.waitForCondition({ scheduler.realSize() == 0L }, 300, 100)
             verify(mockCallbackHandler, times(0)).onNonRetryableError(any(), any())
-            helper.waitForWorkflowToReachStatus(WorkflowInstance.Status.TIMEOUT)
-            // Verify that there are no tasks scheduled for the workflow instance
-            assertEquals(0, scheduler.realSize())
+            verify(mockCallbackHandler, times(1)).onWorkflowTimeout(any())
+            assertThat(workflowStore.getWorkflow(workflowId).get().status).isEqualTo(WorkflowInstance.Status.TIMEOUT)
         }
     }
 
@@ -2181,9 +2180,14 @@ abstract class BaseWorkflowIntegTest {
 
         @Test
         fun testLeaseRenewal() {
+            longRunningWorkflowRuns.set(0)
             val workflow = workflowFactory<SampleWorkflow>(workflowId)
+            // The run lasts three lease durations. Without renewal the lease would lapse and the
+            // scheduler would hand the task out again while the first run is still going.
             workflow.longRunningWorkflow(18).join()
             helper.waitForExecutionFlowToFinish(30, 1000)
+            assertThat(longRunningWorkflowRuns.get()).isEqualTo(1)
+            assertThat(workflowStore.getWorkflow(workflowId).get().status).isEqualTo(WorkflowInstance.Status.COMPLETED)
             assertThat(scheduler.realSize()).isEqualTo(0)
             assertThat(deps.leaseRenewalManager.totalTasksInFlight).isEqualTo(0)
         }

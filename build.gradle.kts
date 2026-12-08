@@ -60,12 +60,7 @@ tasks.withType<KotlinCompile>().configureEach {
 // Airbnb-only test infrastructure. src/test/thrift-beans holds the hand-authored,
 // libthrift-0.9.3-compatible Thrift beans (the Gradle toolchain has no thrift compiler);
 // it is a Gradle-only source dir.
-val testSubsetExcludes =
-    listOf(
-        // Cross-backend prefix coverage needs a multi-backend setup this Gradle build does not
-        // provide, so it is excluded from this subset.
-        "com/airbnb/skipper/internal/storage/prefix/TablePrefixIntegrationTest.kt"
-    )
+val testSubsetExcludes = listOf<String>()
 
 sourceSets {
     main {
@@ -169,6 +164,10 @@ tasks.withType<Test>().configureEach {
     providers.gradleProperty("skipperTraceDir").orNull?.let { dir ->
         systemProperty("skipper.trace.dir", dir)
         outputs.upToDateWhen { false }
+        // Traces are recorded from the SQLite runs only. The MySQL run of the same suite needs an
+        // embedded database the trace-validation job does not install, and would record every
+        // scenario a second time.
+        filter { excludeTestsMatching("com.airbnb.skipper.integtest.MySqlWorkflowIntegTest") }
     }
 }
 

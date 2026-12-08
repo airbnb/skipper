@@ -111,7 +111,9 @@ open class SkipperEngine
                     )
                     if (request.failOnDuplicate) {
                         tags[METRIC_OUTCOME] = "duplicateError"
-                        throw IllegalArgumentException("workflow with id %s already exists")
+                        throw IllegalArgumentException(
+                            String.format("workflow with id %s already exists", request.workflowId)
+                        )
                     }
                     workflowInstance =
                         workflowStore
@@ -248,7 +250,11 @@ open class SkipperEngine
             val workflowInstance =
                 workflowStore
                     .getWorkflow(workflowIdToClone)
-                    .getOrElseThrow { IllegalArgumentException("workflow with id %s does not exist") }
+                    .getOrElseThrow {
+                        IllegalArgumentException(
+                            String.format("workflow with id %s does not exist", workflowIdToClone)
+                        )
+                    }
             val runRequest =
                 RunRequest.builder()
                     .workflowId(newWorkflowId)

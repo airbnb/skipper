@@ -436,7 +436,8 @@ class SkipperEngineTest {
                         .build(),
                 )
             }
-        assertTrue(error.message!!.contains("workflow with id %s already exists"))
+        assertTrue(error.message!!.matches(Regex("workflow with id \\S+ already exists")), error.message)
+        assertFalse(error.message!!.contains("%s"))
     }
 
     @Test
@@ -464,7 +465,7 @@ class SkipperEngineTest {
                     REQUEST_CONTEXT,
                 )
             }
-        assertTrue(error.message!!.contains("workflow with id %s does not exist"))
+        assertEquals("workflow with id test-workflow-id does not exist", error.message)
     }
 
     @Test
