@@ -164,6 +164,10 @@ tasks.withType<Test>().configureEach {
     providers.gradleProperty("skipperTraceDir").orNull?.let { dir ->
         systemProperty("skipper.trace.dir", dir)
         outputs.upToDateWhen { false }
+        // Traces are recorded from the SQLite runs only. The MySQL run of the same suite needs an
+        // embedded database the trace-validation job does not install, and would record every
+        // scenario a second time.
+        filter { excludeTestsMatching("com.airbnb.skipper.integtest.MySqlWorkflowIntegTest") }
     }
 }
 
