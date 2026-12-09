@@ -206,7 +206,8 @@ def model_files(workflow, header):
         "MaxFaults": EARLY_EXPIRIES,
         "MaxRenewals": count("Renew"),
         "MaxRequeues": count("Requeue"),
-        "MaxDeferrals": count("TmExec"),
+        # No modelled trace has a timer deferral: its resetRetryCount write is unmapped, so such a trace is skipped.
+        "MaxDeferrals": 0,
         # A start that ran again found the workflow already there: an earlier call may have failed.
         "Faults": '{"early_expiry", "caller_fail"}' if count("StartCreate") > 1 else '{"early_expiry"}',
         "NoopOnExisting": gates["CREATE_EXISTING_WORKFLOW_IS_NOOP"],

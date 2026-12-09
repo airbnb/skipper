@@ -334,22 +334,22 @@ WorkflowLeaseAhead(r) == ActiveLease(r) /\ r.ra # DUE
 TmExec(p) ==
     /\ wk[p].pc = "tm_exec"
     /\ LET k == wk[p].held.id IN
-       CASE WorkflowLeaseAhead(row[WF]) ->
-                /\ deferrals < MaxDeferrals
-                /\ deferrals' = deferrals + 1
-                /\ row' = [row EXCEPT ![k].rc = 0]
-                /\ SetW(p, [wk[p] EXCEPT !.pc = "finish", !.fop = "retry", !.fra = SOON])
-                /\ UNCHANGED tm
-         [] tm[k] = "ACTIVE" ->
-                /\ tm' = [tm EXCEPT ![k] = "EXPIRED"]
-                /\ SetW(p, [wk[p] EXCEPT !.pc = "tm_sched"])
-                /\ UNCHANGED <<row, deferrals>>
-         [] tm[k] = "EXPIRED" ->
-                /\ SetW(p, [wk[p] EXCEPT !.pc = "tm_sched"])
-                /\ UNCHANGED <<tm, row, deferrals>>
-         [] OTHER ->
-                /\ SetW(p, [wk[p] EXCEPT !.pc = "finish", !.fop = "remove"])
-                /\ UNCHANGED <<tm, row, deferrals>>
+       IF WorkflowLeaseAhead(row[WF])
+       THEN /\ deferrals < MaxDeferrals
+            /\ deferrals' = deferrals + 1
+            /\ row' = [row EXCEPT ![k].rc = 0]
+            /\ SetW(p, [wk[p] EXCEPT !.pc = "finish", !.fop = "retry", !.fra = SOON])
+            /\ UNCHANGED tm
+       ELSE /\ CASE tm[k] = "ACTIVE" ->
+                      /\ tm' = [tm EXCEPT ![k] = "EXPIRED"]
+                      /\ SetW(p, [wk[p] EXCEPT !.pc = "tm_sched"])
+                 [] tm[k] = "EXPIRED" ->
+                      /\ SetW(p, [wk[p] EXCEPT !.pc = "tm_sched"])
+                      /\ UNCHANGED tm
+                 [] OTHER ->
+                      /\ SetW(p, [wk[p] EXCEPT !.pc = "finish", !.fop = "remove"])
+                      /\ UNCHANGED tm
+            /\ UNCHANGED <<row, deferrals>>
     /\ UNCHANGED <<wf, cpc, lq, spc, sRead, sigSent, faults, renewals, requeues, starts>>
 
 TmSched(p) ==
