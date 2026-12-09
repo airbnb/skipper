@@ -28,13 +28,18 @@ way, they all agree on the list without talking to each other.
 **Bucket partitioning.** Task IDs are hashed with CRC32 into 1000 buckets, the same hash on every
 backend. The 1000 buckets are split evenly across the sorted member list; when they do not divide,
 the first members take one extra. Member *n* of *N* owns a contiguous half-open range
-`[start, end)`, and its scheduler fetches only ready tasks whose bucket falls in that range. With
+`[start, end)`, and its scheduler uses that range to select ready tasks. With
 three members the ranges are `[0, 334)`, `[334, 667)` and `[667, 1000)`.
 
 MySQL and SQLite filter by bucket before limiting the fetch. SQLite stores the bucket for newly
-scheduled tasks and uses an index to find ready work in each range. After an upgrade, it still
-checks ready rows written without a bucket, including rows created by older instances during
-a rolling deploy.
+scheduled tasks and uses an index to find ready work in each range. During a rolling upgrade,
+any worker with a nonempty range can also pick up ready tasks written without a bucket. Workers
+can briefly contend for these tasks, and the version check allows only one worker to acquire
+each lease.
+
+The total bucket count is fixed at 1000. If a future release changes it, recompute the stored
+SQLite buckets for existing tasks before starting workers with the new count. Reducing the
+count without this backfill leaves tasks above the new range ineligible for partitioned fetches.
 
 **Membership changes.** The list is recomputed before every fetch from a view refreshed once per
 heartbeat interval, so ranges follow the cluster:

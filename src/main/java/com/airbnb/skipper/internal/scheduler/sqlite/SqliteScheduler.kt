@@ -50,7 +50,7 @@ import org.sqlite.SQLiteException
  *   interleaved write on the same connection while a SELECT cursor is open yields
  *   `SQLITE_BUSY`/"database table is locked"). The leasing semantics are otherwise identical.
  * - SQLite stores the CRC32 bucket calculated by [BucketPartitioner.hashToBucket] at insert time.
- *   Separate reads consider ready legacy tasks without a bucket.
+ *   Partitioned fetches also consider ready legacy tasks without a bucket.
  * - Duplicate-key detection in [schedule] uses SQLite's `SQLITE_CONSTRAINT` (primary result code
  *   19) rather than MySQL's [java.sql.SQLIntegrityConstraintViolationException]. See
  *   [isUniqueConstraintViolation].
@@ -230,10 +230,10 @@ class SqliteScheduler
             partition: BucketRange?,
             queue: String?,
         ): List<Task<T>> {
-            if (partition == null) {
-                return transactionManager.retryOnTransientLockContention { fetchOnce(limit, queue) }
+            if (partition != null && partition.startInclusive >= partition.endExclusive) {
+                return List.empty()
             }
-            return transactionManager.retryOnTransientLockContention { fetchPartitionedOnce(limit.coerceAtLeast(0), partition, queue) }
+            return transactionManager.retryOnTransientLockContention { fetchOnce(limit, partition, queue) }
         }
 
         override fun dueQueues(): List<String> =
@@ -278,14 +278,26 @@ class SqliteScheduler
          */
         private fun <T> fetchOnce(
             limit: Int,
+            partition: BucketRange?,
             queue: String?,
         ): List<Task<T>> {
             try {
-                val querySql =
+                val readySql =
                     "SELECT * FROM $schedulerTasksTable " +
-                        "WHERE owner = ? AND status IN (?, ?) AND run_after <= ? " +
-                        queueFilter(queue) +
-                        "ORDER BY RANDOM() LIMIT ?"
+                        "WHERE owner = ? AND status IN (?, ?) AND run_after <= ? " + queueFilter(queue)
+                val querySql =
+                    if (partition == null) {
+                        readySql + "ORDER BY RANDOM() LIMIT ?"
+                    } else {
+                        // Keep the two bucket predicates in separate branches so SQLite can use
+                        // the bucket index for both. Apply one random ordering and limit.
+                        "WITH ready AS NOT MATERIALIZED ($readySql) " +
+                            "SELECT * FROM (" +
+                            "SELECT * FROM ready WHERE task_bucket >= ? AND task_bucket < ? " +
+                            "UNION ALL SELECT * FROM ready WHERE task_bucket IS NULL" +
+                            ") ORDER BY RANDOM() LIMIT ?"
+                    }
+                val metricSource = if (partition == null) "fetch" else "fetchPartitioned"
                 val updateSql =
                     "UPDATE $schedulerTasksTable SET status = ?, version = ?, run_after = ?, " +
                         "retry_count = retry_count + 1 " +
@@ -298,7 +310,7 @@ class SqliteScheduler
                     val candidates = java.util.ArrayList<Candidate<T>>()
                     try {
                         conn.prepareStatement(querySql).use { ps ->
-                            metrics.timer(METRICS_COMPONENT, "fetchTime").time().use { _ ->
+                            metrics.timer(METRICS_COMPONENT, "${metricSource}Time").time().use { _ ->
                                 var i = 0
                                 ps.setString(++i, owner)
                                 ps.setString(++i, Task.Status.PENDING.name)
@@ -307,7 +319,11 @@ class SqliteScheduler
                                 if (queue != null) {
                                     ps.setString(++i, queue)
                                 }
-                                ps.setInt(++i, limit)
+                                if (partition != null) {
+                                    ps.setInt(++i, partition.startInclusive)
+                                    ps.setInt(++i, partition.endExclusive)
+                                }
+                                ps.setInt(++i, if (partition == null) limit else limit.coerceAtLeast(0))
                                 ps.executeQuery().use { rs ->
                                     while (rs.next()) {
                                         candidates.add(
@@ -320,97 +336,13 @@ class SqliteScheduler
                     } catch (e: SQLException) {
                         throw InternalError("Failed to fetch tasks", e)
                     }
-                    return leaseCandidates(conn, updateSql, candidates, "fetchGetLease")
+                    return leaseCandidates(conn, updateSql, candidates, "${metricSource}GetLease")
                 }
             } catch (
                 @Suppress("TooGenericExceptionCaught") `$ex`: Throwable
             ) {
                 throw SneakyThrow.sneakyThrow(`$ex`)
             }
-        }
-
-        /** One attempt at the partitioned [fetch]; see [fetchOnce] for why it is retried. */
-        private fun <T> fetchPartitionedOnce(
-            limit: Int,
-            partition: BucketRange,
-            queue: String?,
-        ): List<Task<T>> {
-            try {
-                val updateSql =
-                    "UPDATE $schedulerTasksTable SET status = ?, version = ?, run_after = ?, " +
-                        "retry_count = retry_count + 1 " +
-                        "WHERE owner = ? AND task_id = ? AND version = ?"
-                transactionManager.getConnection().use { conn ->
-                    conn.autoCommit = true
-                    val candidates =
-                        try {
-                            metrics.timer(METRICS_COMPONENT, "fetchPartitionedTime").time().use { _ ->
-                                val dueAt = Timestamp.from(clock.instant())
-                                val candidates = readPartitionCandidates<T>(conn, dueAt, partition, limit, queue)
-                                // A status-ordered index scan of legacy rows could otherwise keep
-                                // expired RUNNING tasks behind a steady backlog of PENDING tasks.
-                                candidates.addAll(readPartitionCandidates(conn, dueAt, partition, limit, queue, Task.Status.PENDING))
-                                candidates.addAll(readPartitionCandidates(conn, dueAt, partition, limit, queue, Task.Status.RUNNING))
-                                candidates.shuffled().take(limit)
-                            }
-                        } catch (e: SQLException) {
-                            throw InternalError("Failed to fetch partitioned tasks", e)
-                        }
-                    // The SELECT cursors are closed before attempting leases, as in fetchOnce.
-                    return leaseCandidates(conn, updateSql, candidates, "fetchPartitionedGetLease")
-                }
-            } catch (
-                @Suppress("TooGenericExceptionCaught") `$ex`: Throwable
-            ) {
-                throw SneakyThrow.sneakyThrow(`$ex`)
-            }
-        }
-
-        private fun <T> readPartitionCandidates(
-            conn: Connection,
-            dueAt: Timestamp,
-            partition: BucketRange,
-            limit: Int,
-            queue: String?,
-            legacyStatus: Task.Status? = null,
-        ): java.util.ArrayList<Candidate<T>> {
-            val sql =
-                if (legacyStatus == null) {
-                    "SELECT * FROM $schedulerTasksTable WHERE owner = ? AND run_after <= ? " +
-                        queueFilter(queue) +
-                        "AND status IN (?, ?) AND task_bucket >= ? AND task_bucket < ? ORDER BY RANDOM() LIMIT ?"
-                } else {
-                    // A LIMIT before hashing can hide eligible rows behind other partitions' work.
-                    "SELECT * FROM $schedulerTasksTable WHERE owner = ? AND run_after <= ? " +
-                        queueFilter(queue) + "AND status = ? AND task_bucket IS NULL"
-                }
-            val candidates = java.util.ArrayList<Candidate<T>>()
-            conn.prepareStatement(sql).use { ps ->
-                var i = 0
-                ps.setString(++i, owner)
-                ps.setTimestamp(++i, dueAt)
-                if (queue != null) {
-                    ps.setString(++i, queue)
-                }
-                if (legacyStatus == null) {
-                    ps.setString(++i, Task.Status.PENDING.name)
-                    ps.setString(++i, Task.Status.RUNNING.name)
-                    ps.setInt(++i, partition.startInclusive)
-                    ps.setInt(++i, partition.endExclusive)
-                    ps.setInt(++i, limit)
-                } else {
-                    ps.setString(++i, legacyStatus.name)
-                }
-                ps.executeQuery().use { rs ->
-                    while (candidates.size != limit && rs.next()) {
-                        val taskId = rs.getString("task_id")
-                        if (legacyStatus == null || partition.contains(bucketPartitioner.hashToBucket(taskId))) {
-                            candidates.add(Candidate(taskId, rs.getInt("version"), recordToModel(rs)))
-                        }
-                    }
-                }
-            }
-            return candidates
         }
 
         /**
@@ -429,7 +361,7 @@ class SqliteScheduler
         private fun <T> leaseCandidates(
             conn: Connection,
             updateSql: String,
-            candidates: kotlin.collections.List<Candidate<T>>,
+            candidates: java.util.ArrayList<Candidate<T>>,
             metricSource: String,
         ): List<Task<T>> {
             val leasedTasks = java.util.ArrayList<Task<T>>()

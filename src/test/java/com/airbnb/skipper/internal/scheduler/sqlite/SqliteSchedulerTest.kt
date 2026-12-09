@@ -135,14 +135,22 @@ class SqliteSchedulerTest : BaseSchedulerTest() {
                 .dedupToken(indexed).payload(indexed).build(),
         )
 
-        val firstBatch = upgraded.fetch<String>(2, partition).toJavaList()
-        val secondBatch = upgraded.fetch<String>(2, partition).toJavaList()
-        assertEquals(2, firstBatch.size)
-        assertEquals(2, secondBatch.size)
-        val leased = firstBatch + secondBatch
-        assertEquals(setOf(beforeUpgrade, oldWriter, expired, indexed), leased.map { it.id }.toSet())
+        val indexedOutside = generateSequence(0) { it + 1 }.map { "indexed-outside-$it" }
+            .first { !partition.contains(partitioner.hashToBucket(it)) }
+        upgraded.schedule(
+            ScheduleRequest.builder<String>().id(indexedOutside).type(Task.Type.WORKFLOW)
+                .dedupToken(indexedOutside).payload(indexedOutside).build(),
+        )
+
+        assertEquals(0, upgraded.fetch<String>(-1, partition, "default").size())
+        assertEquals(0, upgraded.fetch<String>(5, BucketRange(100, 100), "default").size())
+        val batches = (1..3).map { upgraded.fetch<String>(2, partition, "default").toJavaList() }
+        assertEquals(listOf(2, 2, 1), batches.map { it.size })
+        val leased = batches.flatten()
+        assertEquals(setOf(beforeUpgrade, oldWriter, expired, indexed, outsideRange), leased.map { it.id }.toSet())
         assertEquals(setOf(2), leased.map { it.version }.toSet())
         assertEquals(0, upgraded.fetch<String>(5, partition).size())
+        assertEquals(Task.Status.PENDING, upgraded.getTask<String>(indexedOutside).get().status)
         source.connection.use { conn ->
             conn.prepareStatement("SELECT task_bucket FROM custom_scheduler_tasks WHERE task_id = ?").use { ps ->
                 ps.setString(1, indexed)
