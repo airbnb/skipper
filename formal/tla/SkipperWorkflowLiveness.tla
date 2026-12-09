@@ -26,6 +26,7 @@ CONSTANTS
     MaxFaults,          \* total faults of the kinds enabled in Faults
     MaxRenewals,        \* lease renewals; bounds the task version counter
     MaxRequeues,        \* operator requeues of FAILED tasks
+    MaxDeferrals,       \* timer deferrals behind a workflow lease; bounds the task version counter
     Faults,             \* enabled fault kinds, a subset of FaultKinds
     NoopOnExisting,     \* FeatureGate CREATE_EXISTING_WORKFLOW_IS_NOOP (default on)
     BumpOnHonoredLease, \* FeatureGate BUMP_TASK_VERSION_ON_HONORED_LEASE (default on)
@@ -51,7 +52,7 @@ FaultKinds == {
 
 ASSUME /\ Workers # {}
        /\ NWaits \in Nat /\ MaxRetries \in Nat /\ MaxSignals \in Nat
-       /\ MaxFaults \in Nat /\ MaxRenewals \in Nat /\ MaxRequeues \in Nat
+       /\ MaxFaults \in Nat /\ MaxRenewals \in Nat /\ MaxRequeues \in Nat /\ MaxDeferrals \in Nat
        /\ Faults \subseteq FaultKinds
        /\ NoopOnExisting \in BOOLEAN /\ BumpOnHonoredLease \in BOOLEAN /\ UserFailures \in BOOLEAN
        /\ InMemoryStart \in BOOLEAN /\ SignalInMemory \in BOOLEAN /\ FreeBody \in BOOLEAN
@@ -88,9 +89,9 @@ VARIABLES
     lq,       \* caller c's JVM's in-memory queue: {} or {held snapshot}
     spc,      \* signal sender: idle | exec | sched
     sRead,    \* workflow version the in-flight signal read
-    sigSent, faults, renewals, requeues, starts
+    sigSent, faults, renewals, requeues, starts, deferrals
 
-vars == <<wf, tm, row, wk, cpc, lq, spc, sRead, sigSent, faults, renewals, requeues, starts>>
+vars == <<wf, tm, row, wk, cpc, lq, spc, sRead, sigSent, faults, renewals, requeues, starts, deferrals>>
 
 TypeOK ==
     /\ wf \in [ex: BOOLEAN, st: {"CREATED", "RUNNING", "WAITING", "TRANSIENT_ERROR",
@@ -222,7 +223,7 @@ Fetch(p) ==
                             ELSE IF t = WF THEN "wf_exec" ELSE "tm_exec",
                      !.held = [id |-> t, ver |-> r.ver, ra |-> r.ra, rc |-> r.rc, rerun |-> FALSE, wv |-> 0],
                      !.att = TRUE])
-    /\ UNCHANGED <<wf, tm, cpc, lq, spc, sRead, sigSent, faults, renewals, requeues, starts>>
+    /\ UNCHANGED <<wf, tm, cpc, lq, spc, sRead, sigSent, faults, renewals, requeues, starts, deferrals>>
 
 (* A consumer takes the in-memory copy startWorkflow queued in its JVM.                *)
 Take(p) ==
@@ -230,7 +231,7 @@ Take(p) ==
     /\ \E c \in Callers : \E h \in lq[c] :
          /\ SetW(p, [IdleW EXCEPT !.pc = "wf_exec", !.held = h, !.att = TRUE])
          /\ lq' = [lq EXCEPT ![c] = {}]
-    /\ UNCHANGED <<wf, tm, row, cpc, spc, sRead, sigSent, faults, renewals, requeues, starts>>
+    /\ UNCHANGED <<wf, tm, row, cpc, spc, sRead, sigSent, faults, renewals, requeues, starts, deferrals>>
 
 (* Scheduler.markAsFailed, versioned; a lost race is swallowed and the row left alone.  *)
 MarkFailed(p) ==
@@ -240,7 +241,7 @@ MarkFailed(p) ==
                 THEN [row EXCEPT ![t].st = "FAILED", ![t].ver = @ + 1]
                 ELSE row
     /\ SetW(p, IdleW)
-    /\ UNCHANGED <<wf, tm, cpc, lq, spc, sRead, sigSent, faults, renewals, requeues, starts>>
+    /\ UNCHANGED <<wf, tm, cpc, lq, spc, sRead, sigSent, faults, renewals, requeues, starts, deferrals>>
 
 (* WorkflowExecutionTaskHandler.handle, in the two reads it makes before running the     *)
 (* body. WfRead: load the instance, unless this is an in-memory copy, which runs on the  *)
@@ -254,7 +255,7 @@ WfRead(p) ==
        THEN SetW(p, IdleW)   \* NonRetryableError thrown outside the future; row left to its lease
        ELSE SetW(p, [wk[p] EXCEPT !.pc = "wf_run", !.rs = wf.st,
                                   !.rv = IF wk[p].held.wv > 0 THEN wk[p].held.wv ELSE wf.ver])
-    /\ UNCHANGED <<wf, tm, row, cpc, lq, spc, sRead, sigSent, faults, renewals, requeues, starts>>
+    /\ UNCHANGED <<wf, tm, row, cpc, lq, spc, sRead, sigSent, faults, renewals, requeues, starts, deferrals>>
 
 WfRun(p) ==
     /\ wk[p].pc = "wf_run"
@@ -264,7 +265,7 @@ WfRun(p) ==
        ELSE \E res \in Results :
               SetW(p, [wk[p] EXCEPT !.pc = "wf_persist", !.out = res.o, !.dirty = res.d,
                                     !.re = {k \in Timers : tm[k] = "ACTIVE" /\ res.d[k] = "NONE"}])
-    /\ UNCHANGED <<wf, tm, row, cpc, lq, spc, sRead, sigSent, faults, renewals, requeues, starts>>
+    /\ UNCHANGED <<wf, tm, row, cpc, lq, spc, sRead, sigSent, faults, renewals, requeues, starts, deferrals>>
 
 (* updateWorkflowAndStoreCheckpointsAndTimers: status, state and dirty timers in one    *)
 (* versioned transaction. Losing the optimistic lock is a TRANSIENT_ERROR result that   *)
@@ -284,7 +285,7 @@ WfPersist(p) ==
        ELSE /\ UNCHANGED <<wf, tm>>
             /\ \E ra \in {DUE, SOON, LATER} :
                  SetW(p, [w EXCEPT !.pc = "finish", !.re = {}, !.fop = "retry", !.fra = ra])
-    /\ UNCHANGED <<row, cpc, lq, spc, sRead, sigSent, faults, renewals, requeues, starts>>
+    /\ UNCHANGED <<row, cpc, lq, spc, sRead, sigSent, faults, renewals, requeues, starts, deferrals>>
 
 (* After the transaction, one TIMER task is scheduled per timer the run created. Like   *)
 (* the re-arm, it honours an active lease without a bump: an overlapping execution may  *)
@@ -297,7 +298,7 @@ WfTimers(p) ==
        ELSE \E k \in wk[p].pend, ra \in {DUE, SOON, LATER} :
               /\ row' = [row EXCEPT ![k] = SchedReq(k, ra, TRUE, FALSE)]
               /\ SetW(p, [wk[p] EXCEPT !.pend = @ \ {k}])
-    /\ UNCHANGED <<wf, tm, cpc, lq, spc, sRead, sigSent, faults, renewals, requeues, starts>>
+    /\ UNCHANGED <<wf, tm, cpc, lq, spc, sRead, sigSent, faults, renewals, requeues, starts, deferrals>>
 
 (* rearmOrphanedTimers, for a workflow left non-terminal: a timer the run loaded as      *)
 (* ACTIVE and did not touch gets its TIMER task scheduled again if the task is missing,  *)
@@ -311,7 +312,7 @@ WfRearmCheck(p) ==
     /\ \E k \in wk[p].re :
          SetW(p, [wk[p] EXCEPT !.re = @ \ {k},
                                !.miss = IF row[k].st = "NONE" THEN @ \cup {k} ELSE @])
-    /\ UNCHANGED <<wf, tm, row, cpc, lq, spc, sRead, sigSent, faults, renewals, requeues, starts>>
+    /\ UNCHANGED <<wf, tm, row, cpc, lq, spc, sRead, sigSent, faults, renewals, requeues, starts, deferrals>>
 
 WfRearm(p) ==
     /\ wk[p].pc = "wf_rearm"
@@ -321,38 +322,41 @@ WfRearm(p) ==
        ELSE \E k \in wk[p].miss, ra \in {DUE, SOON, LATER} :
               /\ row' = [row EXCEPT ![k] = SchedReq(k, ra, TRUE, FALSE)]
               /\ SetW(p, [wk[p] EXCEPT !.miss = @ \ {k}])
-    /\ UNCHANGED <<wf, tm, cpc, lq, spc, sRead, sigSent, faults, renewals, requeues, starts>>
+    /\ UNCHANGED <<wf, tm, cpc, lq, spc, sRead, sigSent, faults, renewals, requeues, starts, deferrals>>
 
 (* TimerTaskHandler: while the workflow task holds a lease that is not yet due, defer *)
-(* the timer. Each deferral sets the timer's retry count to zero (unversioned), so     *)
-(* waiting never sends it to the DLQ. Otherwise expire the timer (idempotent) and      *)
-(* schedule the workflow. A cancelled or missing timer is dropped.                     *)
+(* the timer and set its retry count to zero (unversioned), so waiting never sends it *)
+(* to the DLQ. After MaxDeferrals deferrals in total it waits here until the lease is  *)
+(* due. Otherwise expire the timer (idempotent) and schedule the workflow. A cancelled *)
+(* or missing timer is dropped.                                                        *)
 WorkflowLeaseAhead(r) == ActiveLease(r) /\ r.ra # DUE
 
 TmExec(p) ==
     /\ wk[p].pc = "tm_exec"
     /\ LET k == wk[p].held.id IN
        CASE WorkflowLeaseAhead(row[WF]) ->
+                /\ deferrals < MaxDeferrals
+                /\ deferrals' = deferrals + 1
                 /\ row' = [row EXCEPT ![k].rc = 0]
                 /\ SetW(p, [wk[p] EXCEPT !.pc = "finish", !.fop = "retry", !.fra = SOON])
                 /\ UNCHANGED tm
          [] tm[k] = "ACTIVE" ->
                 /\ tm' = [tm EXCEPT ![k] = "EXPIRED"]
                 /\ SetW(p, [wk[p] EXCEPT !.pc = "tm_sched"])
-                /\ UNCHANGED row
+                /\ UNCHANGED <<row, deferrals>>
          [] tm[k] = "EXPIRED" ->
                 /\ SetW(p, [wk[p] EXCEPT !.pc = "tm_sched"])
-                /\ UNCHANGED <<tm, row>>
+                /\ UNCHANGED <<tm, row, deferrals>>
          [] OTHER ->
                 /\ SetW(p, [wk[p] EXCEPT !.pc = "finish", !.fop = "remove"])
-                /\ UNCHANGED <<tm, row>>
+                /\ UNCHANGED <<tm, row, deferrals>>
     /\ UNCHANGED <<wf, cpc, lq, spc, sRead, sigSent, faults, renewals, requeues, starts>>
 
 TmSched(p) ==
     /\ wk[p].pc = "tm_sched"
     /\ row' = [row EXCEPT ![WF] = Sched(WF, DUE, TRUE)]
     /\ SetW(p, [wk[p] EXCEPT !.pc = "finish", !.fop = "remove"])
-    /\ UNCHANGED <<wf, tm, cpc, lq, spc, sRead, sigSent, faults, renewals, requeues, starts>>
+    /\ UNCHANGED <<wf, tm, cpc, lq, spc, sRead, sigSent, faults, renewals, requeues, starts, deferrals>>
 
 (* SkipperSchedulerManager.finishTask: the final versioned remove or rescheduleForRetry.*)
 (* A version that moved with run_after unchanged means a rerun was requested on our     *)
@@ -375,7 +379,7 @@ Finish(p) ==
                  ELSE IF r.st # "NONE" /\ r.ra = w.held.ra THEN RerunNow(t)
                  ELSE row                                   \* removed elsewhere, or lease lost
     /\ SetW(p, IdleW)
-    /\ UNCHANGED <<wf, tm, cpc, lq, spc, sRead, sigSent, faults, renewals, requeues, starts>>
+    /\ UNCHANGED <<wf, tm, cpc, lq, spc, sRead, sigSent, faults, renewals, requeues, starts, deferrals>>
 
 (* LeaseRenewalManager.attemptToRenewOneTask. A version bump that left run_after alone  *)
 (* is adopted and remembered as a rerun request; any other failure cancels handleTask's *)
@@ -398,7 +402,7 @@ Renew(p) ==
                /\ UNCHANGED row
           ELSE /\ SetW(p, [w EXCEPT !.att = FALSE])
                /\ UNCHANGED row
-    /\ UNCHANGED <<wf, tm, cpc, lq, spc, sRead, sigSent, faults, requeues, starts>>
+    /\ UNCHANGED <<wf, tm, cpc, lq, spc, sRead, sigSent, faults, requeues, starts, deferrals>>
 
 -----------------------------------------------------------------------------------------
 (* Time. A lease whose holder is gone lapses; a backoff or timer comes due.             *)
@@ -415,12 +419,12 @@ LeaseStillClaimed(t) ==
 ExpireFree(t) ==
     /\ Live(t) /\ row[t].ra >= FirstLease /\ ~LiveHolder(t) /\ ~LeaseStillClaimed(t)
     /\ row' = [row EXCEPT ![t].ra = DUE]
-    /\ UNCHANGED <<wf, tm, wk, cpc, lq, spc, sRead, sigSent, faults, renewals, requeues, starts>>
+    /\ UNCHANGED <<wf, tm, wk, cpc, lq, spc, sRead, sigSent, faults, renewals, requeues, starts, deferrals>>
 
 Tick(t) ==
     /\ Live(t) /\ row[t].ra \in {SOON, LATER}
     /\ \E ra \in {DUE, SOON} : ra < row[t].ra /\ row' = [row EXCEPT ![t].ra = ra]
-    /\ UNCHANGED <<wf, tm, wk, cpc, lq, spc, sRead, sigSent, faults, renewals, requeues, starts>>
+    /\ UNCHANGED <<wf, tm, wk, cpc, lq, spc, sRead, sigSent, faults, renewals, requeues, starts, deferrals>>
 
 -----------------------------------------------------------------------------------------
 (* Environment: the callers of startWorkflow, a signal sender, an operator.             *)
@@ -443,7 +447,7 @@ StartCreate(c) ==
                     IF wf.st = "RETRIES_EXHAUSTED" \/ ~(wf.st \in Terminal \/ NoopOnExisting) THEN "sched"
                     ELSE IF Stranded THEN IF RecoverAfterLease THEN "recover" ELSE "sched"
                     ELSE "done"]
-    /\ UNCHANGED <<tm, row, wk, lq, spc, sRead, sigSent, faults, renewals, requeues, starts>>
+    /\ UNCHANGED <<tm, row, wk, lq, spc, sRead, sigSent, faults, renewals, requeues, starts, deferrals>>
 
 (* SchedulerExecutionQueue.schedule for a due workflow task: persist a leased backstop  *)
 (* row and queue the task in JVM n, unless it is already queued there. It queues the     *)
@@ -468,7 +472,7 @@ StartSched(c) ==
     /\ \/ /\ row' = [row EXCEPT ![WF] = Sched(WF, DUE, TRUE)]
           /\ UNCHANGED <<lq>>
        \/ InMemoryStart /\ InMemorySchedule(c)
-    /\ UNCHANGED <<wf, tm, wk, spc, sRead, sigSent, faults, renewals, requeues, starts>>
+    /\ UNCHANGED <<wf, tm, wk, spc, sRead, sigSent, faults, renewals, requeues, starts, deferrals>>
 
 (* Part 2 for a stranded workflow (SchedulerExecutionQueue.scheduleAfterLease): only the *)
 (* backstop row, due after a lease, and no in-memory copy. Its start may only be slow    *)
@@ -478,13 +482,13 @@ StartRecover(c) ==
     /\ cpc[c] = "recover"
     /\ cpc' = [cpc EXCEPT ![c] = "done"]
     /\ row' = [row EXCEPT ![WF] = Sched(WF, NewLease, TRUE)]
-    /\ UNCHANGED <<wf, tm, wk, lq, spc, sRead, sigSent, faults, renewals, requeues, starts>>
+    /\ UNCHANGED <<wf, tm, wk, lq, spc, sRead, sigSent, faults, renewals, requeues, starts, deferrals>>
 
 (* The caller invokes the workflow method again (a sync caller reading its result).     *)
 StartAgain(c) ==
     /\ cpc[c] = "done" /\ starts[c] < MaxStartCalls
     /\ cpc' = [cpc EXCEPT ![c] = "ready"] /\ starts' = [starts EXCEPT ![c] = @ + 1]
-    /\ UNCHANGED <<wf, tm, row, wk, lq, spc, sRead, sigSent, faults, renewals, requeues>>
+    /\ UNCHANGED <<wf, tm, row, wk, lq, spc, sRead, sigSent, faults, renewals, requeues, deferrals>>
 
 (* SkipperEngine.runSignal: read, run the signal method, persist state and RUNNING      *)
 (* (versioned), then schedule the workflow task honouring an active lease.              *)
@@ -492,7 +496,7 @@ SignalStart ==
     /\ spc = "idle" /\ sigSent < MaxSignals
     /\ wf.ex /\ wf.st \notin Terminal
     /\ spc' = "exec" /\ sRead' = wf.ver /\ sigSent' = sigSent + 1
-    /\ UNCHANGED <<wf, tm, row, wk, cpc, lq, faults, renewals, requeues, starts>>
+    /\ UNCHANGED <<wf, tm, row, wk, cpc, lq, faults, renewals, requeues, starts, deferrals>>
 
 SignalPersist ==
     /\ spc = "exec"
@@ -501,7 +505,7 @@ SignalPersist ==
             /\ spc' = "sched"
        ELSE /\ UNCHANGED wf
             /\ spc' = "idle"   \* OptimisticLockingError surfaces to the sender
-    /\ UNCHANGED <<tm, row, wk, cpc, lq, sRead, sigSent, faults, renewals, requeues, starts>>
+    /\ UNCHANGED <<tm, row, wk, cpc, lq, sRead, sigSent, faults, renewals, requeues, starts, deferrals>>
 
 SignalSched ==
     /\ spc = "sched"
@@ -510,14 +514,14 @@ SignalSched ==
        THEN /\ row' = [row EXCEPT ![WF] = Sched(WF, DUE, TRUE)]
             /\ UNCHANGED <<lq>>
        ELSE InMemorySchedule(SignalNode)
-    /\ UNCHANGED <<wf, tm, wk, cpc, sRead, sigSent, faults, renewals, requeues, starts>>
+    /\ UNCHANGED <<wf, tm, wk, cpc, sRead, sigSent, faults, renewals, requeues, starts, deferrals>>
 
 (* Scheduler.requeueFailedTask from the admin DLQ view.                                 *)
 Requeue(t) ==
     /\ row[t].st = "FAILED" /\ requeues < MaxRequeues
     /\ row' = [row EXCEPT ![t] = [st |-> "PENDING", ra |-> DUE, ver |-> @.ver + 1, rc |-> 0]]
     /\ requeues' = requeues + 1
-    /\ UNCHANGED <<wf, tm, wk, cpc, lq, spc, sRead, sigSent, faults, renewals, starts>>
+    /\ UNCHANGED <<wf, tm, wk, cpc, lq, spc, sRead, sigSent, faults, renewals, starts, deferrals>>
 
 -----------------------------------------------------------------------------------------
 (* Faults, each bounded by MaxFaults and enabled per kind.                              *)
@@ -525,22 +529,22 @@ Requeue(t) ==
 Crash(p) ==
     /\ wk[p].pc # "idle" /\ Fault("crash")
     /\ SetW(p, IdleW)
-    /\ UNCHANGED <<wf, tm, row, cpc, lq, spc, sRead, sigSent, renewals, requeues, starts>>
+    /\ UNCHANGED <<wf, tm, row, cpc, lq, spc, sRead, sigSent, renewals, requeues, starts, deferrals>>
 
 LoseLocalQueue(c) ==
     /\ lq[c] # {} /\ Fault("crash")
     /\ lq' = [lq EXCEPT ![c] = {}]
-    /\ UNCHANGED <<wf, tm, row, wk, cpc, spc, sRead, sigSent, renewals, requeues, starts>>
+    /\ UNCHANGED <<wf, tm, row, wk, cpc, spc, sRead, sigSent, renewals, requeues, starts, deferrals>>
 
 HandlerTimeout(p) ==
     /\ wk[p].pc \notin {"idle", "dlq"} /\ wk[p].att /\ Fault("timeout")
     /\ SetW(p, [wk[p] EXCEPT !.att = FALSE])
-    /\ UNCHANGED <<wf, tm, row, cpc, lq, spc, sRead, sigSent, renewals, requeues, starts>>
+    /\ UNCHANGED <<wf, tm, row, cpc, lq, spc, sRead, sigSent, renewals, requeues, starts, deferrals>>
 
 ExpireEarly(t) ==
     /\ Live(t) /\ row[t].ra >= FirstLease /\ LiveHolder(t) /\ Fault("early_expiry")
     /\ row' = [row EXCEPT ![t].ra = DUE]
-    /\ UNCHANGED <<wf, tm, wk, cpc, lq, spc, sRead, sigSent, renewals, requeues, starts>>
+    /\ UNCHANGED <<wf, tm, wk, cpc, lq, spc, sRead, sigSent, renewals, requeues, starts, deferrals>>
 
 (* A store error after the workflow row committed: scheduling a timer task (new or      *)
 (* re-armed), or the workflow task from the timer handler, throws. All are handled as   *)
@@ -553,18 +557,18 @@ StoreError(p) ==
     /\ \E ra \in {DUE, SOON, LATER} :
          SetW(p, [wk[p] EXCEPT !.pc = "finish", !.pend = {}, !.re = {}, !.miss = {}, !.fop = "retry",
                                !.fra = ra])
-    /\ UNCHANGED <<wf, tm, row, cpc, lq, spc, sRead, sigSent, renewals, requeues, starts>>
+    /\ UNCHANGED <<wf, tm, row, cpc, lq, spc, sRead, sigSent, renewals, requeues, starts, deferrals>>
 
 (* startWorkflow throws after the row exists; the caller is expected to retry.          *)
 StartFail(c) ==
     /\ cpc[c] \in {"sched", "recover", "done"} /\ wf.ex /\ Fault("caller_fail")
     /\ cpc' = [cpc EXCEPT ![c] = "ready"]
-    /\ UNCHANGED <<wf, tm, row, wk, lq, spc, sRead, sigSent, renewals, requeues, starts>>
+    /\ UNCHANGED <<wf, tm, row, wk, lq, spc, sRead, sigSent, renewals, requeues, starts, deferrals>>
 
 SignalFail ==
     /\ spc = "sched" /\ Fault("signal_fail")
     /\ spc' = "idle"
-    /\ UNCHANGED <<wf, tm, row, wk, cpc, lq, sRead, sigSent, renewals, requeues, starts>>
+    /\ UNCHANGED <<wf, tm, row, wk, cpc, lq, sRead, sigSent, renewals, requeues, starts, deferrals>>
 
 -----------------------------------------------------------------------------------------
 Init ==
@@ -574,6 +578,7 @@ Init ==
     /\ wk = [p \in Workers |-> IdleW]
     /\ cpc = [c \in Callers |-> "ready"] /\ lq = [c \in Callers |-> {}] /\ spc = "idle" /\ sRead = 0
     /\ sigSent = 0 /\ faults = 0 /\ renewals = 0 /\ requeues = 0 /\ starts = [c \in Callers |-> 1]
+    /\ deferrals = 0
 
 WorkerStep(p) ==
     \/ Fetch(p) \/ Take(p) \/ MarkFailed(p) \/ WfRead(p) \/ WfRun(p) \/ WfPersist(p) \/ WfTimers(p)
