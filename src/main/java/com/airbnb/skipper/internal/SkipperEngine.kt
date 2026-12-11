@@ -740,25 +740,15 @@ open class SkipperEngine
         }
 
         /**
-         * Keeps an execution task for a cancelled workflow that compensates on cancel. Compensation
-         * is scheduled when the execution finishes (WorkflowExecutionTaskHandler), the first point
-         * where every completed action's checkpoint is stored. A running execution keeps its lease
-         * and is not rerun, so it settles once. An idle workflow gets a new run that sees CANCELLED
-         * at the start. A kept task's retries start over, so it still runs if it had used them all.
+         * Keeps an execution task for a cancelled workflow that compensates on cancel. Compensation is
+         * scheduled when the execution finishes (WorkflowExecutionTaskHandler), once every completed
+         * action's checkpoint is stored. With `BUMP_TASK_VERSION_ON_HONORED_LEASE` on, a running
+         * execution runs again when it ends, to settle a cancel it missed. An idle workflow gets a new
+         * run that sees CANCELLED at the start. A kept task runs even if it had used all its retries.
          */
         private fun scheduleSettleRun(instance: WorkflowInstance) {
             scheduler.schedule(
-                ScheduleRequest.builder<WorkflowInstance>()
-                    .id(instance.workflowId)
-                    .dedupToken(instance.workflowId)
-                    .payload(instance)
-                    .type(Task.Type.WORKFLOW)
-                    .queue(Task.queueOf(instance.workflowClass))
-                    .honorActiveLeaseWhenOverwriting(true)
-                    .bumpVersionWhenHonoringLease(false)
-                    .resetRetryCountWhenHonoringLease(true)
-                    .inMemoryExecutionEnabled(false)
-                    .build()
+                executionRequest(instance).resetRetryCountWhenHonoringLease(true).inMemoryExecutionEnabled(false).build()
             )
         }
 

@@ -53,6 +53,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
+import org.junit.jupiter.params.provider.ValueSource
 import org.mockito.kotlin.any
 import org.mockito.kotlin.argThat
 import org.mockito.kotlin.argumentCaptor
@@ -794,9 +795,11 @@ class SkipperEngineTest {
         return task
     }
 
-    @Test
-    fun testCancelWorkflow_keepsAnExecutionTaskForAnOptedInWorkflow() {
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
+    fun testCancelWorkflow_keepsAnExecutionTaskForAnOptedInWorkflow(bumpEnabled: Boolean) {
         whenever(mockFeatureGate.isEnabled(FeatureGate.Keys.INFLIGHT_CANCELLATION_CHECKPOINTS)).thenReturn(true)
+        whenever(mockFeatureGate.isEnabled(FeatureGate.Keys.BUMP_TASK_VERSION_ON_HONORED_LEASE)).thenReturn(bumpEnabled)
         val instance =
             TestUtils.getWorkflowInstance().toBuilder().workflowClass(OptedInWorkflow::class.java).workflowMethod("run").build()
 
@@ -806,7 +809,7 @@ class SkipperEngineTest {
         verify(mockScheduler).schedule(
             argThat<ScheduleRequest<WorkflowInstance>> {
                 id == instance.workflowId && type == Task.Type.WORKFLOW && !inMemoryExecutionEnabled &&
-                    isHonorActiveLeaseWhenOverwriting && !isBumpVersionWhenHonoringLease
+                    isHonorActiveLeaseWhenOverwriting && isBumpVersionWhenHonoringLease == bumpEnabled
             },
         )
     }
