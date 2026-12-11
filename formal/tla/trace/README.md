@@ -38,7 +38,9 @@ the spec has drifted and needs updating, or the code has a bug.
    - Checkpoint and persisted-signal writes are dropped, because the model doesn't track those
      rows.
    - A workflow that uses a feature the model doesn't cover yet (compensation, execution timeouts,
-     cancellation, rewind, clone) is reported as skipped.
+     cancellation, rewind, clone) is reported as skipped. So is a workflow that ran on more than
+     one runtime sharing a database: each trace file holds one runtime's writes, so none has its
+     whole history.
 3. **Checking.** [`SkipperTrace.tla`](SkipperTrace.tla) replays one workflow's events against the
    model.
    - A step either consumes the next event, taking its action and landing exactly on its snapshot,
