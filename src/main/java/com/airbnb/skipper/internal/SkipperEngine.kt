@@ -479,22 +479,25 @@ open class SkipperEngine
                         .join()
                 // A signal handler that throws is captured by executeSignalMethod as an error result (an
                 // Either.left) rather than a thrown exception, so it does not reach the catch block below.
-                // When the signal opted into persistence, record it as FAILED and DO NOT advance the workflow
-                // state, so the workflow stays exactly as it was and the signal can be replayed cleanly. The
+                // A failed signal does not advance the workflow: whatever the handler changed before it
+                // threw is dropped and no run is scheduled, so the workflow stays exactly as it was. A
+                // signal that opted into persistence is also recorded as FAILED so it can be replayed. The
                 // error is still surfaced to the caller (the proxy unwraps the left and rethrows).
                 val signalResult: Either<SkipperError, Any?>? = result.result
-                if (persistedSignalId != null && signalResult != null && signalResult.isLeft) {
-                    log.warn(
-                        "persisted signal execution failed; marking signal {} as FAILED for workflowId={}",
-                        persistedSignalId,
-                        workflowInstance.workflowId
-                    )
-                    workflowStore.updateSignalStatus(
-                        request.workflowId,
-                        persistedSignalId,
-                        PersistedSignal.Status.FAILED,
-                        Throwables.getStackTraceAsString(signalResult.left)
-                    )
+                if (signalResult != null && signalResult.isLeft) {
+                    if (persistedSignalId != null) {
+                        log.warn(
+                            "persisted signal execution failed; marking signal {} as FAILED for workflowId={}",
+                            persistedSignalId,
+                            workflowInstance.workflowId
+                        )
+                        workflowStore.updateSignalStatus(
+                            request.workflowId,
+                            persistedSignalId,
+                            PersistedSignal.Status.FAILED,
+                            Throwables.getStackTraceAsString(signalResult.left)
+                        )
+                    }
                     eventPublisher.publishEvent(
                         Event.create(Event.Type.SIGNAL_FAILED, request.workflowId)
                     )
