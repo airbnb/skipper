@@ -361,6 +361,39 @@ abstract class BaseSchedulerTest {
     }
 
     @Test
+    fun testResetRetryCountKeepsTheRestOfTheRow() {
+        val t1 = Instant.EPOCH
+        whenever(mockClock.instant()).thenReturn(t1)
+        scheduler()
+            .schedule(
+                ScheduleRequest.builder<String>()
+                    .id("test")
+                    .payload("payload")
+                    .type(Task.Type.WORKFLOW)
+                    .dedupToken("test")
+                    .runAfter(t1)
+                    .build()
+            )
+        val leased: Task<String> = scheduler().fetch<String>(10).get(0)
+        assertTrue(scheduler().getTask<String>("test").get().retryCount > 0)
+
+        scheduler().resetRetryCount(leased)
+
+        val stored: Task<String> = scheduler().getTask<String>("test").get()
+        assertEquals(0, stored.retryCount)
+        assertEquals(leased.version, stored.version)
+        assertEquals(leased.runAfter, stored.runAfter)
+        assertEquals(leased.status, stored.status)
+        // The lease holder still owns the row, so its versioned write goes through.
+        scheduler().remove(leased)
+        assertTrue(scheduler().getTask<String>("test").isEmpty)
+
+        // A task that is gone stays gone.
+        scheduler().resetRetryCount(leased)
+        assertTrue(scheduler().getTask<String>("test").isEmpty)
+    }
+
+    @Test
     fun testScheduleWhenHonorActiveLeaseIsActiveResetsRetryCountAndBumpsVersion() {
         // Asking a kept task to reset its retries and bump its version does both.
         // Its run time and status stay as they were.

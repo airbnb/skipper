@@ -34,6 +34,9 @@ public interface Scheduler {
    * hold a lease for a certain amount of time to allow for the client to process the tasks AND THEN
    * the client must remove them if the processing was successful.
    *
+   * <p>Taking the lease sets the task's `runAfter` to the end of the lease, so a task's `runAfter`
+   * stays in the future while its lease is held.
+   *
    * @param limit The maximum number of tasks to fetch
    * @return A list of tasks ready to be processed.
    * @param <T> The type of payload.
@@ -124,6 +127,15 @@ public interface Scheduler {
    * @param runAfter The time to reschedule the task for
    */
   <T> void rescheduleForRetry(Task<T> task, Instant runAfter);
+
+  /**
+   * Set the retry count of the task with {@code task}'s ID back to zero. The rest of the row, its
+   * version included, stays as it is, so whoever holds its lease keeps it. If there is no task with
+   * that ID, this does nothing.
+   *
+   * @param task The task whose retries start over
+   */
+  <T> void resetRetryCount(Task<T> task);
 
   /**
    * Renew the lease on a task.

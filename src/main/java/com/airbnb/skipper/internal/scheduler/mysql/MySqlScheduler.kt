@@ -599,6 +599,13 @@ class MySqlScheduler
             }
         }
 
+        override fun <T> resetRetryCount(task: Task<T>) {
+            transactionManager.execute<Void?> { conn ->
+                resetRetryCount(conn, task)
+                null
+            }
+        }
+
         override fun <T> rescheduleForRetry(
             task: Task<T>,
             runAfter: Instant,
