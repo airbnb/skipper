@@ -555,6 +555,11 @@ class SkipperSchedulerManager
          * - **Another worker fetched the task** after our lease lapsed: a fetch always re-leases the row to
          *   `now + leaseDuration`, so `run_after` differs. The row is theirs now; leave it.
          *
+         * A write the scheduler rolled back ([InternalError]) is tried again. If it still fails at the last
+         * attempt, the error is thrown and the row is left to run when its lease expires. Other storage
+         * errors are thrown at once: a commit that reported failure may still have landed, and trying again
+         * could remove a row that a later schedule of the task created.
+         *
          * [resultTag] is recorded on success; `null` keeps whatever the caller already set.
          */
         private fun finishTask(
@@ -563,7 +568,7 @@ class SkipperSchedulerManager
             resultTag: String?,
             write: (Task<*>) -> Unit,
         ) {
-            repeat(MAX_FINISH_ATTEMPTS) {
+            repeat(MAX_FINISH_ATTEMPTS) { attempt ->
                 val known = snapshot(task)
                 if (known.rerunRequested) {
                     scheduleRerunNow(task, tags)
@@ -575,6 +580,13 @@ class SkipperSchedulerManager
                     return
                 } catch (e: OptimisticLockingError) {
                     log.debug("version of task {} moved before its final write; working out why", task.id)
+                } catch (e: InternalError) {
+                    // Retry: a row left in place holds off a signal's wake-up until its lease expires.
+                    if (attempt == MAX_FINISH_ATTEMPTS - 1) {
+                        throw e
+                    }
+                    log.warn("final write of task {} failed; trying again", task.id, e)
+                    return@repeat
                 }
                 val current = scheduler.getTask<Any>(task.id)
                 if (current.isEmpty) {
@@ -759,7 +771,7 @@ class SkipperSchedulerManager
             /** How long the fetch loop sleeps while this process is full before checking again. */
             private val CAPACITY_POLL_INTERVAL: Duration = Duration.ofMillis(100)
 
-            /** Attempts [finishTask] makes before leaving a contended row to lease expiry. */
+            /** Attempts [finishTask] makes at its final write before leaving the row to lease expiry. */
             private const val MAX_FINISH_ATTEMPTS = 3
             private const val METRICS_COMPONENT = "schedulerManager"
             private const val RESULT_TAG = "result"
