@@ -28,11 +28,18 @@ way, they all agree on the list without talking to each other.
 **Bucket partitioning.** Task IDs are hashed with CRC32 into 1000 buckets, the same hash on every
 backend. The 1000 buckets are split evenly across the sorted member list; when they do not divide,
 the first members take one extra. Member *n* of *N* owns a contiguous half-open range
-`[start, end)`, and its scheduler fetches only ready tasks whose bucket falls in that range. With
+`[start, end)`, and its scheduler uses that range to select ready tasks. With
 three members the ranges are `[0, 334)`, `[334, 667)` and `[667, 1000)`.
 
-MySQL applies the bucket predicate in SQL. SQLite reads a window of ready candidates, filters
-them by bucket in memory, and leases the survivors; the result is the same set of eligible tasks.
+MySQL and SQLite filter by bucket before limiting the fetch. SQLite stores the bucket for newly
+scheduled tasks and uses an index to find ready work in each range. During a rolling upgrade,
+any worker with a nonempty range can also pick up ready tasks written without a bucket. Workers
+can briefly contend for these tasks, and the version check allows only one worker to acquire
+each lease.
+
+The total bucket count is fixed at 1000. If a future release changes it, recompute the stored
+SQLite buckets for existing tasks before starting workers with the new count. Reducing the
+count without this backfill leaves tasks above the new range ineligible for partitioned fetches.
 
 **Membership changes.** The list is recomputed before every fetch from a view refreshed once per
 heartbeat interval, so ranges follow the cluster:
@@ -122,8 +129,8 @@ fetching from the whole queue. The same data is available as JSON from `GET /ski
 The scheduler fetches ready tasks in batches of `scheduler_fetch_count` (default 5). It waits a
 second after a fetch that comes back with fewer than 5 tasks, and otherwise fetches again straight
 away. Each fetched task starts on its own thread, so on its own nothing stops an
-instance from taking on a large backlog all at once. Partitioning makes this more likely: once
-instances stop colliding, every fetch comes back full until the backlog is gone.
+instance from taking on a large backlog all at once. Partitioning makes this more likely: a worker
+can fill a fetch from ready tasks in its own range without competing for the rest of the queue.
 
 Set `schedulerMaxConcurrentTasks` to the number of tasks one instance can run at once without
 overloading itself or the services its workflows call:
