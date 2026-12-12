@@ -1,6 +1,11 @@
 package com.airbnb.skipper.internal
 
+import com.airbnb.skipper.ActionRateLimiter
 import com.airbnb.skipper.Actions
+import com.airbnb.skipper.NoOpActionRateLimiter
+import com.airbnb.skipper.RateLimit
+import com.airbnb.skipper.RateLimitDecision
+import com.airbnb.skipper.RateLimitExceededError
 import com.airbnb.skipper.ApplicationError
 import com.airbnb.skipper.CheckpointMode
 import com.airbnb.skipper.Compensate
@@ -34,6 +39,7 @@ import java.lang.reflect.Method
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionException
+import java.util.concurrent.ThreadLocalRandom
 import javassist.util.proxy.ProxyObject
 import javax.inject.Inject
 import javax.inject.Named
@@ -54,6 +60,7 @@ open class ActionExecutor
         private val contextPropagator: ContextPropagator,
         private val featureGate: FeatureGate?,
         private val inFlightActions: InFlightActions,
+        private val actionRateLimiter: ActionRateLimiter = NoOpActionRateLimiter,
     ) {
         /**
          * Executes an action method.
@@ -135,6 +142,9 @@ open class ActionExecutor
                     )
                 }
             }
+            // Check rate limit before entering execution/checkpointing so throttled calls park cleanly
+            // in the scheduler without consuming retry budget or writing failure checkpoints.
+            enforceRateLimit(request)
             val startTime = request.executionContext.clock.instant()
             val checkpointTag = CheckpointTag.fromExecuteActionRequest(request)
             // Get the action implementation object
@@ -502,6 +512,58 @@ open class ActionExecutor
                         request,
                     )
                 }
+            }
+        }
+
+        private fun enforceRateLimit(request: ExecuteActionRequest) {
+            val rateLimit =
+                request.originalMethod.getAnnotation(RateLimit::class.java)
+                    ?: if (!request.isCompensatingAction) {
+                        request.baseActionClass.getAnnotation(RateLimit::class.java)
+                    } else {
+                        null
+                    }
+                    ?: return
+            val key =
+                rateLimit.key.ifBlank {
+                    "${request.baseActionClass.simpleName}#${request.actionMethodName}"
+                }
+            val decision = actionRateLimiter.tryAcquire(key, rateLimit.permitsPerSecond)
+            if (decision is RateLimitDecision.Throttled) {
+                val jitterMs =
+                    if (rateLimit.jitterMillis > 0L) {
+                        ThreadLocalRandom.current().nextLong(rateLimit.jitterMillis + 1L)
+                    } else {
+                        0L
+                    }
+                val delay = decision.retryAfter.plusMillis(jitterMs)
+                try {
+                    metrics
+                        .counter(
+                            ImmutableMap.of(
+                                ACTION_CLASS_TAG,
+                                request.baseActionClass.simpleName,
+                                ACTION_METHOD_TAG,
+                                request.actionMethodName,
+                                "rateLimitKey",
+                                key,
+                            ),
+                            METRIC_COMPONENT_NAME,
+                            "actionRateLimited",
+                        )
+                        .inc()
+                } catch (metricsError: Exception) {
+                    log.warn("Failed to record actionRateLimited metric for {}", key, metricsError)
+                }
+                log.debug(
+                    "Rate limited action {}#{} on key '{}'; parking workflow {} for {}ms",
+                    request.baseActionClass.simpleName,
+                    request.actionMethodName,
+                    key,
+                    request.executionContext.workflow.workflowId,
+                    delay.toMillis(),
+                )
+                throw RateLimitExceededError(key, delay)
             }
         }
 

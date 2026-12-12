@@ -236,6 +236,13 @@ class SkipperConfig(
      * Custom implementations can override this.
      */
     var spanTagger: SpanTagger = SpanTagger.DEFAULT,
+    /**
+     * Factory for the [ActionRateLimiter] used to enforce [RateLimit] annotations on [Execute]
+     * actions without blocking worker threads. Defaults to an in-memory
+     * [TokenBucketActionRateLimiter] backed by [utcClock].
+     */
+    var actionRateLimiter: ComponentFactory<out ActionRateLimiter> =
+        ComponentFactory { TokenBucketActionRateLimiter(it.utcClock) },
 ) {
     companion object {
         @JvmField
