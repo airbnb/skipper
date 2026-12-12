@@ -3,17 +3,30 @@ package com.airbnb.skipper.internal.storage.sqlite
 import com.airbnb.skipper.ComponentFactory
 import com.airbnb.skipper.Metrics
 import com.airbnb.skipper.SkipperConfig
+import com.airbnb.skipper.Workflow
+import com.airbnb.skipper.WorkflowInstance
+import com.airbnb.skipper.internal.TestUtils
 import com.airbnb.skipper.internal.scheduler.sqlite.SqliteScheduler
 import com.airbnb.skipper.internal.serde.Serde
 import com.airbnb.skipper.internal.serde.SimplePojoSerde
 import com.airbnb.skipper.internal.storage.BaseWorkflowStoreTest
 import com.airbnb.skipper.internal.storage.JdbcTransactionManager
+import com.airbnb.skipper.internal.storage.WorkflowCreationRequest
+import com.airbnb.skipper.internal.storage.WorkflowSearchFilter
 import com.airbnb.skipper.internal.storage.WorkflowStore
 import com.airbnb.skipper.testutils.SqliteTestSetupExtension
 import com.airbnb.skipper.testutils.TestRuntime
+import java.nio.file.Path
 import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
+import org.junit.jupiter.api.io.TempDir
+import org.sqlite.SQLiteDataSource
 
 /**
  * Runs the full [BaseWorkflowStoreTest] suite against the SQLite-backed [WorkflowStore], swapping
@@ -62,6 +75,58 @@ class SqliteWorkflowStoreTest : BaseWorkflowStoreTest() {
         simplePojoSerde = SimplePojoSerde()
         clock = deps.clock
         transactionManager = JdbcTransactionManager.SqliteFactory().create(deps.config)
+    }
+
+    @Test
+    fun workflowSearchCanPageWithoutSorting(
+        @TempDir directory: Path
+    ) {
+        val dataSource = SQLiteDataSource().apply { url = "jdbc:sqlite:${directory.resolve("pagination.db")}" }
+        val createdAt = Instant.ofEpochMilli(2000)
+
+        fun storeFor(owner: String): WorkflowStore =
+            TestRuntime().apply {
+                setClock(Clock.fixed(createdAt, ZoneOffset.UTC))
+                config.sqliteDataSource = dataSource
+                config.tablePrefix = "custom_"
+                config.tenant = owner
+                config.requestContextSerde = ComponentFactory { TEST_REQUEST_CONTEXT_SERDE }
+            }.runtime.workflowStore.get()
+
+        val store = storeFor("owner")
+        val request = WorkflowCreationRequest.builder()
+            .workflowClass(Workflow::class.java)
+            .workflowMethod("execute")
+            .input("test")
+            .requestContext("test")
+            .extraRequestData(TestUtils.EXTRA_REQUEST_DATA)
+            .parentWorkflowId("parent")
+        for (id in listOf("a", "c", "b")) {
+            store.createWorkflow(request.workflowId(id).build())
+        }
+        store.createWorkflow(request.workflowId("y").parentWorkflowId("different").build())
+        storeFor("other").createWorkflow(request.workflowId("z").parentWorkflowId("parent").build())
+
+        val filter = WorkflowSearchFilter.builder().statuses(listOf(WorkflowInstance.Status.RUNNING)).parentWorkflowId("")
+        val first = store.findWorkflows(filter.build(), 2)
+        val cursor = WorkflowSearchFilter.Cursor(createdAt, first.last().workflowId)
+        assertEquals(listOf("y", "c"), first.map { it.workflowId }.toJavaList())
+        assertEquals(listOf("b", "a"), store.findWorkflows(filter.cursor(cursor).build(), 2).map { it.workflowId }.toJavaList())
+        assertEquals(listOf("b", "a"), store.findWorkflows(filter.parentWorkflowId("parent").build(), 2).map { it.workflowId }.toJavaList())
+
+        val plan = dataSource.connection.use { conn ->
+            conn.createStatement().use { statement ->
+                statement.executeQuery(
+                    "EXPLAIN QUERY PLAN SELECT * FROM custom_workflow_instances WHERE owner = 'owner' " +
+                        "AND (created_at, workflow_id) < (2000, 'c') ORDER BY created_at DESC, workflow_id DESC LIMIT 2"
+                ).use { rows ->
+                    buildList {
+                        while (rows.next()) add(rows.getString("detail"))
+                    }
+                }
+            }
+        }
+        assertFalse(plan.any { it.contains("USE TEMP B-TREE") }, plan.toString())
     }
 
     override fun workflowStore(): WorkflowStore {
