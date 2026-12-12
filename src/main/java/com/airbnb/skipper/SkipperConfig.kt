@@ -236,6 +236,12 @@ class SkipperConfig(
      * Custom implementations can override this.
      */
     var spanTagger: SpanTagger = SpanTagger.DEFAULT,
+    /**
+     * Factory for the [ActionCircuitBreaker] used to protect [CircuitBreaker]-annotated actions
+     * from hammering unhealthy downstream services. Defaults to [NoOpActionCircuitBreaker].
+     */
+    var actionCircuitBreaker: ComponentFactory<out ActionCircuitBreaker> =
+        ComponentFactory { NoOpActionCircuitBreaker },
 ) {
     companion object {
         @JvmField
