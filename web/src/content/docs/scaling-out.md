@@ -41,9 +41,11 @@ heartbeat interval, so ranges follow the cluster:
   synchronously, before it fetches anything.
 - A gracefully stopped instance deletes its row on `stop()`, and the survivors absorb its range at
   once.
-- An instance that crashes keeps its row until the heartbeat is 60 seconds old, then drops out.
-  Tasks in its range wait at most that long, plus one heartbeat interval, before another member
-  picks them up.
+- After a crash, the instance stops heartbeating and drops out once its last heartbeat ages past
+  60 seconds and a survivor refreshes its member list. The next poll can then pick up ready,
+  unleased tasks from the reassigned range. A task whose lease is still active must also wait
+  for that lease to expire before it can be fetched again. The default `schedulerTaskLeaseDuration`
+  is eight minutes from the last acquisition or renewal.
 
 During any of these transitions two members may briefly compute overlapping ranges. That is
 safe: partitioning only decides *which* tasks an instance looks at, while the per-task lease
@@ -216,9 +218,10 @@ the migration keeps writing to the `default` queue until it restarts.
   shutdown; a killed process behaves like a crash and its range waits out the liveness window.
 - **Uneven work.** Buckets are split evenly, not tasks. Task IDs are UUIDs by default and hash
   uniformly, so shares are even in practice; if you supply your own IDs, keep them varied.
-- **Stale members after a crash.** Expect up to a minute of reduced throughput for the crashed
-  member's range, not lost tasks. Lower `clusterHeartBeatInterval` does not shorten this window;
-  the 60 s threshold is what matters.
+- **Stale members after a crash.** The 60-second liveness threshold governs range reassignment.
+  `clusterHeartBeatInterval` controls how quickly survivors refresh their view after that threshold.
+  Tasks with active leases become eligible only after the range is reassigned and their leases
+  expire.
 - **SQLite specifics.** Several processes sharing one SQLite file contend for the database lock.
   Skipper retries transient lock errors on the fetch path, but throughput is bounded by SQLite's
   single-writer model; use MySQL for multi-instance production deployments.
