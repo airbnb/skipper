@@ -11,9 +11,6 @@
       --ok: #3fb950; --warn: #d29922; --err: #f85149; --timer: #58a6ff; --wait: #6e7681;
       --signal: #bc8cff; --child: #39c5cf; --comp: #f0883e; --accent: #4c8dff; --sel: #1f3a5f;
       --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-      /* Width of the four text columns left of the waterfall lane; the lane overlay is offset by it. */
-      --tl-cols: 290px 84px 100px 64px;
-      --tl-left: 538px;
     }
     * { box-sizing: border-box; }
     html, body { margin: 0; background: var(--bg); color: var(--text); }
@@ -173,11 +170,13 @@
     .tl-wrap { position: relative; }
     .tl { min-width: 0; overflow-x: auto; }
     /* The lane keeps a readable width: below this the timeline scrolls sideways instead of squeezing the bars. */
-    .tl-body { position: relative; min-width: 1040px; }
-    .tl-row { display: grid; grid-template-columns: var(--tl-cols) minmax(0, 1fr); align-items: center; height: 28px; border-bottom: 1px solid var(--row-line); position: relative; cursor: pointer; background: var(--panel); }
+    /* Rows share the body's columns through subgrid, so the name column fits the widest label, up to 45% of the timeline. */
+    .tl-body { position: relative; min-width: 1040px; display: grid; grid-template-columns: minmax(290px, max-content) 84px 100px 64px minmax(0, 1fr); container-type: inline-size; }
+    .tl-body > .empty { grid-column: 1 / -1; }
+    .tl-row { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: center; height: 28px; border-bottom: 1px solid var(--row-line); position: relative; cursor: pointer; background: var(--panel); }
     .tl-row > div { padding: 0 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     /* The name stays put while the timeline scrolls sideways, painted in its row's own background. */
-    .tl-row > div:first-child { position: sticky; left: 0; z-index: 3; background: inherit; }
+    .tl-row > div:first-child { position: sticky; left: 0; z-index: 3; background: inherit; max-width: 45cqi; }
     .tl-row:hover { background: #171c24; }
     .tl-row.sel { background: var(--sel); }
     .tl-row.hdr { height: 30px; background: var(--panel-2); color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .05em; border-bottom-color: var(--border); cursor: default; }
@@ -201,7 +200,7 @@
     .diamond { position: absolute; top: 8px; width: 12px; height: 12px; transform: translateX(-6px) rotate(45deg); border-radius: 2px; }
     .blabel { position: absolute; top: 6px; font-size: 11px; color: var(--muted); white-space: nowrap; font-family: var(--mono); pointer-events: none; }
     .blabel.before { transform: translateX(-100%); }
-    .tl-grid { position: absolute; top: 0; bottom: 0; left: var(--tl-left); right: 0; pointer-events: none; z-index: 1; }
+    .tl-grid { position: absolute; grid-column: 5; top: 0; bottom: 0; left: 0; right: 0; pointer-events: none; z-index: 1; }
     .tick { position: absolute; top: 0; bottom: 0; border-left: 1px solid #1f2530; }
     .ticklab { position: absolute; top: 8px; font-size: 10.5px; color: var(--muted); transform: translateX(4px); font-family: var(--mono); white-space: nowrap; text-transform: none; letter-spacing: 0; }
     .vline { position: absolute; top: 0; bottom: 0; width: 0; border-left: 1px dashed; }
@@ -1592,9 +1591,8 @@ Workflows list view
     }
 
     // Labels need ~70px each; keep clear of the right edge, where the NOW/TIMEOUT flags usually sit.
-    function pickTicks(scale, model) {
-      const laneWidth = Math.max($('#tl-body').width() - parseInt(getComputedStyle(document.documentElement).getPropertyValue('--tl-left'), 10), 200);
-      const minGap = 70 / laneWidth * 100;
+    function pickTicks(scale, model, laneWidth) {
+      const minGap = 70 / Math.max(laneWidth, 200) * 100;
       const cand = st.linear ? niceLinearTicks(model) : scale.points;
       const flagXs = model.terminal ? [] : [model.now, model.timeout].filter(Boolean).map(scale.x);
       const ticks = [];
@@ -1634,16 +1632,14 @@ Workflows list view
       const scale = makeScale(rows, m);
       const X = scale.x;
       const pos = function(s, e) { return 'left:' + X(s).toFixed(3) + '%;width:' + Math.max(X(e) - X(s), 0.2).toFixed(3) + '%'; };
-      const ticks = pickTicks(scale, m);
       const showNow = !m.terminal;
       const showTimeout = !m.terminal && m.timeout;
 
-      let grid = ticks.map(function(t) { return '<div class="tick" style="left:' + X(t) + '%"></div>'; }).join('');
-      grid += scale.breaks.map(function(b) { return '<div class="brk" style="left:' + ((X(b[0]) + X(b[1])) / 2) + '%" title="' + formatDuration(b[1] - b[0]) + ' compressed"></div>'; }).join('');
+      let grid = scale.breaks.map(function(b) { return '<div class="brk" style="left:' + ((X(b[0]) + X(b[1])) / 2) + '%" title="' + formatDuration(b[1] - b[0]) + ' compressed"></div>'; }).join('');
       if (showTimeout) grid += '<div class="vline timeout" style="left:' + X(m.timeout) + '%"></div>';
       if (showNow) grid += '<div class="vline now" style="left:' + X(m.now) + '%"></div>';
 
-      let hdrLane = ticks.map(function(t) { return '<div class="ticklab" style="left:' + X(t) + '%">' + (t === m.t0 ? '0' : '+' + formatDuration(t - m.t0)) + '</div>'; }).join('');
+      let hdrLane = '';
       // A flag at the right edge hangs left of its line so it is not clipped.
       // Flags hang left of their line near the right edge. When NOW and TIMEOUT sit close together,
       // NOW moves to the top of the header (tick labels already keep clear of both lines).
@@ -1661,8 +1657,19 @@ Workflows list view
       rows.forEach(function(r) { html += rowHtml(r, X, pos); });
       if (rows.length <= 1) html += '<div class="empty">Nothing has run yet.</div>';
       $('#tl-body').html(html);
+      renderTicks(scale, m);
       $('#tl-scale button').removeClass('on').filter('[data-v="' + (st.linear ? 'linear' : 'compressed') + '"]').addClass('on');
       renderDrawer();
+    }
+
+    // Tick spacing depends on the lane's width, which is only known once the browser has sized the name
+    // column, so ticks are added after the rows are in the page.
+    function renderTicks(scale, m) {
+      const lane = document.querySelector('#tl-body .tl-row.hdr .lane');
+      const ticks = pickTicks(scale, m, lane ? lane.clientWidth : 0);
+      const X = scale.x;
+      $('#tl-body .tl-grid').prepend(ticks.map(function(t) { return '<div class="tick" style="left:' + X(t) + '%"></div>'; }).join(''));
+      $(lane).prepend(ticks.map(function(t) { return '<div class="ticklab" style="left:' + X(t) + '%">' + (t === m.t0 ? '0' : '+' + formatDuration(t - m.t0)) + '</div>'; }).join(''));
     }
 
     // Always linear, so the compressed main axis never hides the real proportions.
