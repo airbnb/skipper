@@ -136,7 +136,7 @@ public interface Scheduler {
    * <p>The default does nothing, for a scheduler that can't reset the count without changing the
    * version. On such a scheduler, a timer that keeps waiting on its workflow's lease can still run
    * out of retries. A scheduler that wraps another must override this and pass the call on, since
-   * Kotlin's {@code by} delegation doesn't pass on default methods.
+   * Kotlin's {@code by} delegation doesn't forward Java default methods.
    *
    * @param task The task whose retries start over
    */

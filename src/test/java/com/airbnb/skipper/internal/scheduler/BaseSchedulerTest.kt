@@ -394,6 +394,35 @@ abstract class BaseSchedulerTest {
     }
 
     @Test
+    fun testTheDefaultResetRetryCountLeavesTheRowAsItIs() {
+        // Runs the interface's own default, as a scheduler that doesn't override it would.
+        val withoutReset =
+            object : Scheduler by scheduler() {
+                override fun <T> resetRetryCount(task: Task<T>) = super.resetRetryCount(task)
+            }
+        whenever(mockClock.instant()).thenReturn(Instant.EPOCH)
+        scheduler()
+            .schedule(
+                ScheduleRequest.builder<String>()
+                    .id("test")
+                    .payload("payload")
+                    .type(Task.Type.WORKFLOW)
+                    .dedupToken("test")
+                    .runAfter(Instant.EPOCH)
+                    .build()
+            )
+        val leased: Task<String> = scheduler().fetch<String>(10).get(0)
+        val before: Task<String> = scheduler().getTask<String>("test").get()
+        assertTrue(before.retryCount > 0)
+
+        withoutReset.resetRetryCount(leased)
+
+        val after: Task<String> = scheduler().getTask<String>("test").get()
+        assertEquals(before.retryCount, after.retryCount)
+        assertEquals(before.version, after.version)
+    }
+
+    @Test
     fun testScheduleWhenHonorActiveLeaseIsActiveResetsRetryCountAndBumpsVersion() {
         // Asking a kept task to reset its retries and bump its version does both.
         // Its run time and status stay as they were.
