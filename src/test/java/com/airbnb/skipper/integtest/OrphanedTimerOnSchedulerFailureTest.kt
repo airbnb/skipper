@@ -53,6 +53,9 @@ class OrphanedTimerOnSchedulerFailureTest {
         private val delegate: Scheduler,
         private val failures: Int,
     ) : Scheduler by delegate {
+        // Kotlin's `by` skips Java default methods, so pass the reset on by hand.
+        override fun <T> resetRetryCount(task: Task<T>) = delegate.resetRetryCount(task)
+
         val timerScheduleAttempts = AtomicInteger()
 
         override fun <T> schedule(request: ScheduleRequest<T>): Task<T> {

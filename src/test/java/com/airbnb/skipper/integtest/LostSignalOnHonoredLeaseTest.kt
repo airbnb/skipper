@@ -57,6 +57,9 @@ class LostSignalOnHonoredLeaseTest {
     class PausingScheduler(
         private val delegate: Scheduler,
     ) : Scheduler by delegate {
+        // Kotlin's `by` skips Java default methods, so pass the reset on by hand.
+        override fun <T> resetRetryCount(task: Task<T>) = delegate.resetRetryCount(task)
+
         val removeReached = CountDownLatch(1)
         val proceed = CountDownLatch(1)
         val workflowRemoves = AtomicInteger()
