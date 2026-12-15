@@ -800,7 +800,7 @@ Workflows list view
   // become JSON strings instead of numbers. String literals are matched first and left untouched, so
   // integers inside string values are never rewritten, including escaped JSON such as
   // "{\"orderId\":1234567890123456789}", where quoting the number would end the string early.
-  const SAFE_PARSE_TOKEN = /"(?:[^"\\]|\\.)*"|(?<![\w.+-])(-?\d{16,})(?![\w.])/g;
+  const SAFE_PARSE_TOKEN = /"[^"\\]*(?:\\.[^"\\]*)*"|(?<![\w.+-])(-?\d{16,})(?![\w.])/g;
 
   function safeParse(text) {
     return JSON.parse(text.replace(SAFE_PARSE_TOKEN, function(token, bigInt) {
