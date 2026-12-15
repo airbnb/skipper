@@ -133,9 +133,14 @@ public interface Scheduler {
    * version included, stays as it is, so whoever holds its lease keeps it. If there is no task with
    * that ID, this does nothing.
    *
+   * <p>The default does nothing, for a scheduler that can't reset the count without changing the
+   * version. On such a scheduler, a timer that keeps waiting on its workflow's lease can still run
+   * out of retries. A scheduler that wraps another must override this and pass the call on, since
+   * Kotlin's {@code by} delegation doesn't forward Java default methods.
+   *
    * @param task The task whose retries start over
    */
-  <T> void resetRetryCount(Task<T> task);
+  default <T> void resetRetryCount(Task<T> task) {}
 
   /**
    * Renew the lease on a task.
