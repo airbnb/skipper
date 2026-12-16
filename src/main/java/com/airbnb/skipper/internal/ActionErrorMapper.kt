@@ -101,7 +101,10 @@ class ActionErrorMapper
             }
             // Use the provided classifier if available, otherwise fall back to the global one
             val effectiveClassifier = classifier ?: exceptionClassifier
-            if (effectiveClassifier.isRetryable(cause)) {
+            // An interrupt means the thread was told to stop, typically because the runtime is
+            // shutting down, not that the action failed. It is retried whatever the classifier says:
+            // failing the workflow for good here would turn every slow shutdown into lost work.
+            if (cause is InterruptedException || effectiveClassifier.isRetryable(cause)) {
                 val newError =
                     RetryableError(
                         cause.message,
