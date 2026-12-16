@@ -740,6 +740,7 @@ class MySqlScheduler
                     .dedupToken(rs.getString("dedup_token"))
                     .type(Task.Type.valueOf(rs.getString("type")))
                     .status(Task.Status.valueOf(rs.getString("status")))
+                    .statusMessage(rs.getString("status_message"))
                     .executionTimeout(Duration.ofSeconds(rs.getInt("execution_timeout_secs").toLong()))
                     .shouldRefreshPayload(rs.getBoolean("should_refresh_payload"))
                     .version(rs.getInt("version"))
