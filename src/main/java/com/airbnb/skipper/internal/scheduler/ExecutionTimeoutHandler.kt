@@ -15,7 +15,8 @@ import org.slf4j.LoggerFactory
 /**
  * This simple handler will schedule a workflow execution when a workflow instance has expired. The
  * actual expiration of the workflow is done at the workflow execution flow, this handler will only
- * take care of scheduling the execution.
+ * take care of scheduling the execution. A workflow that already finished, or is compensating, has
+ * nothing left to time out, so its timeout is dropped without scheduling anything.
  */
 class ExecutionTimeoutHandler
     @Inject
@@ -34,6 +35,18 @@ class ExecutionTimeoutHandler
             val workflow = skipperEngine.getWorkflow(workflowId)
             if (workflow.isEmpty) {
                 log.warn("unable to find workflow instance for workflow expiration: {}", workflowId)
+                return CompletableFuture.completedFuture(Option.none())
+            }
+            val status = workflow.get().status
+            if (status.isTerminal() || status.isCompensationInProgress()) {
+                // The workflow finished, or is compensating, before its timeout. A run scheduled now
+                // would find nothing to time out, write the finished instance again and notify its
+                // callback handler a second time, so the timeout ends here.
+                log.info(
+                    "workflow instance {} is already {}; dropping its execution timeout",
+                    workflowId,
+                    status,
+                )
                 return CompletableFuture.completedFuture(Option.none())
             }
             val timeoutTime = workflow.get().timeoutTime
