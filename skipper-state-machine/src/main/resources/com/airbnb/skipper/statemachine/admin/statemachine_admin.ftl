@@ -575,17 +575,18 @@
 
   /**
    * Quotes bare integer values in JSON text that exceed Number.MAX_SAFE_INTEGER
-   * to prevent precision loss during JSON.parse.
+   * to prevent precision loss during JSON.parse. String literals are matched first and left
+   * untouched, so integers inside string values are never rewritten, including escaped JSON such as
+   * "{\"orderId\":12345678901234567890}", where quoting the number would end the string early.
    */
+  const SAFE_PARSE_TOKEN = /"[^"\\]*(?:\\.[^"\\]*)*"|(?<![\w.+-])(-?\d{16,})(?![\w.])/g;
+
   function safeguardLargeIntegers(text) {
-    return text.replace(
-      /:\s*(\d{16,})\s*([,\}\]])/g,
-      function(match, num, suffix) {
-        return Number(num) > Number.MAX_SAFE_INTEGER
-          ? ':"' + num + '"' + suffix
-          : match;
-      }
-    );
+    return text.replace(SAFE_PARSE_TOKEN, function(token, num) {
+      return num !== undefined && Math.abs(Number(num)) > Number.MAX_SAFE_INTEGER
+        ? '"' + num + '"'
+        : token;
+    });
   }
 
   /** Fetches a workflow by ID as text, safeguards large integers, then parses JSON. */
