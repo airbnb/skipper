@@ -814,7 +814,12 @@ class WorkflowExecutionTaskHandler
                         "callbackHandlerErrors",
                     )
                     .inc()
-                throw e
+                // Not rethrown, unlike the other callbacks. A rethrow reschedules the task, and because
+                // RETRIES_EXHAUSTED is not a terminal status the rerun would execute the workflow
+                // again: the action that just ran out of retries would run once more per
+                // notification attempt, until the task itself ran out of retries. That includes a
+                // handler that leaves onRetriesExhausted at its default, which throws. The failure
+                // is logged and counted above, and the workflow stays RETRIES_EXHAUSTED.
             } finally {
                 eventPublisher.publishEvent(
                     Event.create(Event.Type.WORKFLOW_RETRIES_EXHAUSTED, workflowView.id),

@@ -1554,7 +1554,8 @@ class WorkflowExecutionTaskHandlerTest {
 
         assertEquals(listOf("before", "callback", "after"), middleware.events)
         assertEquals(WorkflowInstance.Status.RETRIES_EXHAUSTED, persistedStatus())
-        assertEquals(Instant.EPOCH.plus(unexpectedErrorRetryDelay), retryDelay.get())
+        // The task ends: a rerun would execute the exhausted action again.
+        assertTrue(retryDelay.isEmpty)
         assertEquals(
             listOf(Event.Type.WORKFLOW_EXECUTION_STARTED, Event.Type.WORKFLOW_RETRIES_EXHAUSTED),
             publishedEventTypes()
@@ -1563,7 +1564,7 @@ class WorkflowExecutionTaskHandlerTest {
     }
 
     @Test
-    fun testOnRetriesExhaustedContextInstallFailureRoutesLikeCallbackFailure() {
+    fun testOnRetriesExhaustedContextInstallFailureIsCountedAndEndsTheTask() {
         val middleware = RecordingRequestContextMiddleware(beforeError = contextInstallError())
         val expectedError = PersistentRetryableError(RetryableError("retryable error"))
         val callbackHandler = mock<WorkflowCallbackHandler>()
@@ -1577,7 +1578,8 @@ class WorkflowExecutionTaskHandlerTest {
         verify(callbackHandler, times(0)).onRetriesExhausted(any(), any())
         assertContextFailureCounted(capturedMetrics, "onRetriesExhausted")
         assertEquals(WorkflowInstance.Status.RETRIES_EXHAUSTED, persistedStatus())
-        assertEquals(Instant.EPOCH.plus(unexpectedErrorRetryDelay), retryDelay.get())
+        // The task ends: a rerun would execute the exhausted action again.
+        assertTrue(retryDelay.isEmpty)
         assertEquals(
             listOf(Event.Type.WORKFLOW_EXECUTION_STARTED, Event.Type.WORKFLOW_RETRIES_EXHAUSTED),
             publishedEventTypes()

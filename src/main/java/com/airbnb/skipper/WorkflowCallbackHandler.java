@@ -44,6 +44,10 @@ public interface WorkflowCallbackHandler {
    * Called when a workflow instance execution has exhausted all retries of a persistent action
    * retry strategy.
    *
+   * <p>An exception thrown from this method, including the one this default implementation throws,
+   * is logged and counted but the notification is not retried: retrying it would run the workflow,
+   * and with it the exhausted action, again.
+   *
    * @param workflowInstance the workflow instance.
    * @param error the last retryable error that caused the retries to be exhausted.
    */
