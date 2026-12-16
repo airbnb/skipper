@@ -165,10 +165,15 @@ open class WorkflowFactory
 
                     if (signalMethodAnnotation != null) {
                         val signalResult = executeSignalWithRetries(request)
-                        // The synchronous proxy path always expects a signal response. signalResponse is
-                        // null only when the handler issued a conditional wait; dereferencing here matches
-                        // the earlier Java version, which read the field unguarded and NPEd on that same path.
-                        val signalResponse = signalResult.signalResponse!!
+                        // signalResponse is null only when the handler itself called waitUntil or sleep.
+                        // A signal handler cannot wait: the engine ends it at the wait and the rest of
+                        // the handler never runs, so tell the caller what happened.
+                        val signalResponse =
+                            signalResult.signalResponse
+                                ?: throw IllegalStateException(
+                                    "signal method ${thisMethod.name} of workflow $workflowId waited (waitUntil or " +
+                                        "sleep), which a signal method cannot do: it was cut short at the wait",
+                                )
                         if (signalResponse.isLeft) {
                             throw signalResponse.left
                         }
