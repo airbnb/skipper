@@ -4,6 +4,7 @@ import com.airbnb.skipper.ComponentFactory
 import com.airbnb.skipper.SkipperConfig
 import com.airbnb.skipper.internal.common.SneakyThrow
 import java.sql.Connection
+import java.sql.SQLException
 import java.sql.SQLIntegrityConstraintViolationException
 import java.time.Duration
 import java.util.UUID
@@ -33,6 +34,8 @@ class JdbcTransactionManager(
     private val ds: DataSource,
     /** How long [execute] or [retryOnTransientLockContention] keeps retrying lock contention before it rethrows. */
     private val lockRetryBudget: Duration,
+    /** Optional JDBC transaction isolation level applied when starting an outermost transaction. */
+    private val transactionIsolation: Int? = null,
 ) {
     init {
         require(!lockRetryBudget.isNegative && !lockRetryBudget.isZero) { "lockRetryBudget must be positive" }
@@ -187,9 +190,8 @@ class JdbcTransactionManager(
 
     /**
      * Returns true if [error] (or any cause in its chain) is a transient lock-contention failure
-     * worth retrying: SQLite's `SQLITE_BUSY` or `SQLITE_LOCKED`, including their extended codes such
-     * as `SQLITE_LOCKED_SHAREDCACHE`. Matched on the driver's result code, so other backends are
-     * never retried.
+     * worth retrying: SQLite's `SQLITE_BUSY` / `SQLITE_LOCKED` (including extended codes), or
+     * MySQL's `ER_LOCK_DEADLOCK` (`1213`) / SQLState `"40001"`.
      */
     fun isTransientLockContention(error: Throwable): Boolean {
         var cause: Throwable? = error
@@ -197,6 +199,10 @@ class JdbcTransactionManager(
             if (cause is SQLiteException) {
                 val primaryCode = cause.resultCode.code and 0xFF
                 if (primaryCode == SQLiteErrorCode.SQLITE_BUSY.code || primaryCode == SQLiteErrorCode.SQLITE_LOCKED.code) {
+                    return true
+                }
+            } else if (cause is SQLException) {
+                if (cause.errorCode == MYSQL_DEADLOCK_ERROR || cause.sqlState == SQLSTATE_SERIALIZATION_FAILURE) {
                     return true
                 }
             }
@@ -208,8 +214,12 @@ class JdbcTransactionManager(
     private fun begin() {
         try {
             if (!inOuterTransaction()) {
-                currentTransaction.set(getConnection())
-                currentTransaction.get().autoCommit = false
+                val conn = getConnection()
+                if (transactionIsolation != null && conn.transactionIsolation != transactionIsolation) {
+                    conn.transactionIsolation = transactionIsolation
+                }
+                currentTransaction.set(conn)
+                conn.autoCommit = false
             }
         } catch (
             @Suppress("TooGenericExceptionCaught") ex: Throwable
@@ -232,6 +242,12 @@ class JdbcTransactionManager(
 
         /** MySQL's error code for a duplicate entry on a primary or unique key; TiDB uses the same code. */
         private const val MYSQL_DUPLICATE_KEY_ERROR = 1062
+
+        /** MySQL's error code for InnoDB deadlock (`ER_LOCK_DEADLOCK`). */
+        private const val MYSQL_DEADLOCK_ERROR = 1213
+
+        /** Standard SQLState for serialization/deadlock rollback (`40001`). */
+        private const val SQLSTATE_SERIALIZATION_FAILURE = "40001"
     }
 
     /**
@@ -243,7 +259,11 @@ class JdbcTransactionManager(
             val dataSource =
                 config.mySqlDataSource
                     ?: throw IllegalStateException("mySqlDataSource must be set on SkipperConfig")
-            return JdbcTransactionManager(dataSource, config.lockContentionRetryBudget)
+            return JdbcTransactionManager(
+                dataSource,
+                config.lockContentionRetryBudget,
+                config.mySqlTransactionIsolation,
+            )
         }
     }
 
