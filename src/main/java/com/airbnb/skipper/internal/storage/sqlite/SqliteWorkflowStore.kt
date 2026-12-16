@@ -99,6 +99,7 @@ class SqliteWorkflowStore
         // Table names are derived from the configured prefix (the single source of truth shared with
         // the Flyway DDL); every SQL literal below interpolates these instead of hard-coding `tempo_`.
         private val workflowInstancesTable: String = tablePrefix + "workflow_instances"
+        private val workflowInstancesByParentIndex: String = tablePrefix + "workflow_instance_index_by_parent"
         private val actionCheckpointsTable: String = tablePrefix + "action_checkpoints"
         private val timersTable: String = tablePrefix + "timers"
         private val persistedSignalsTable: String = tablePrefix + "persisted_signals"
@@ -540,18 +541,24 @@ class SqliteWorkflowStore
         }
 
         /**
-         * All filters are pushed into the SQL query. The composite index (owner, status, workflow_class,
-         * workflow_method) is used when status and/or entry point filters are set. Date range and
-         * parentWorkflowId filters require scanning within the matched rows since those columns are not
-         * indexed. Cursor-based pagination uses `ORDER BY created_at DESC, workflow_id DESC`.
+         * The recency index provides the page order and lets SQLite seek to the composite cursor.
+         * Searches for children use the parent index so a sparse parent match does not scan the
+         * owner's recency index.
          */
         override fun findWorkflows(
             filter: WorkflowSearchFilter,
             limit: Int
         ): List<WorkflowInstance> {
-            val sql = StringBuilder("SELECT * FROM $workflowInstancesTable WHERE owner = ?")
+            val sql = StringBuilder("SELECT * FROM $workflowInstancesTable")
             val params = java.util.ArrayList<Any>()
             params.add(owner)
+            val parentWorkflowId = filter.parentWorkflowId
+            if (parentWorkflowId.isNullOrEmpty()) {
+                sql.append(" WHERE owner = ?")
+            } else {
+                sql.append(" INDEXED BY $workflowInstancesByParentIndex WHERE owner = ? AND parent_workflow_id = ?")
+                params.add(parentWorkflowId)
+            }
             val workflowEntryPoints = filter.workflowEntryPoints
             if (workflowEntryPoints != null && !workflowEntryPoints.isEmpty()) {
                 sql.append(" AND (")
@@ -584,15 +591,9 @@ class SqliteWorkflowStore
                 sql.append(" AND created_at <= ?")
                 params.add(Timestamp.from(filter.createdBefore))
             }
-            val parentWorkflowId = filter.parentWorkflowId
-            if (parentWorkflowId != null && !parentWorkflowId.isEmpty()) {
-                sql.append(" AND parent_workflow_id = ?")
-                params.add(parentWorkflowId)
-            }
             val cursor = filter.cursor
             if (cursor != null) {
-                sql.append(" AND (created_at < ? OR (created_at = ? AND workflow_id < ?))")
-                params.add(Timestamp.from(cursor.createdAt))
+                sql.append(" AND (created_at, workflow_id) < (?, ?)")
                 params.add(Timestamp.from(cursor.createdAt))
                 params.add(cursor.workflowId)
             }
