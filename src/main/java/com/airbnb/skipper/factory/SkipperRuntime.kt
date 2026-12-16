@@ -211,6 +211,7 @@ class SkipperRuntime
                 config.contextPropagator,
                 featureGate.get(),
                 inFlightActions.get(),
+                config.actionCircuitBreaker.create(config),
             )
         }
 

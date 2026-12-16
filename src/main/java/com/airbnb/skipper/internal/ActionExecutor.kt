@@ -1,6 +1,11 @@
 package com.airbnb.skipper.internal
 
+import com.airbnb.skipper.ActionCircuitBreaker
 import com.airbnb.skipper.Actions
+import com.airbnb.skipper.CircuitBreaker
+import com.airbnb.skipper.CircuitBreakerDecision
+import com.airbnb.skipper.CircuitBreakerOpenError
+import com.airbnb.skipper.NoOpActionCircuitBreaker
 import com.airbnb.skipper.ApplicationError
 import com.airbnb.skipper.CheckpointMode
 import com.airbnb.skipper.Compensate
@@ -34,6 +39,7 @@ import java.lang.reflect.Method
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionException
+import java.util.concurrent.ThreadLocalRandom
 import javassist.util.proxy.ProxyObject
 import javax.inject.Inject
 import javax.inject.Named
@@ -54,6 +60,7 @@ open class ActionExecutor
         private val contextPropagator: ContextPropagator,
         private val featureGate: FeatureGate?,
         private val inFlightActions: InFlightActions,
+        private val actionCircuitBreaker: ActionCircuitBreaker = NoOpActionCircuitBreaker,
     ) {
         /**
          * Executes an action method.
@@ -133,6 +140,39 @@ open class ActionExecutor
                             request.baseActionClass.simpleName + "#" + request.actionMethodName +
                             " started",
                     )
+                }
+            }
+            val circuitKey = resolveCircuitKey(request)
+            if (circuitKey != null) {
+                val decision = actionCircuitBreaker.beforeExecute(circuitKey.first)
+                if (decision is CircuitBreakerDecision.Reject) {
+                    val baseDelay = decision.retryAfter ?: Duration.ofMillis(circuitKey.second.retryAfterMillis)
+                    val jitterMs =
+                        if (circuitKey.second.jitterMillis > 0L) {
+                            ThreadLocalRandom.current().nextLong(circuitKey.second.jitterMillis + 1L)
+                        } else {
+                            0L
+                        }
+                    val delay = baseDelay.plusMillis(jitterMs)
+                    try {
+                        metrics
+                            .counter(
+                                ImmutableMap.of(
+                                    ACTION_CLASS_TAG,
+                                    request.baseActionClass.simpleName,
+                                    ACTION_METHOD_TAG,
+                                    request.actionMethodName,
+                                    "circuitKey",
+                                    circuitKey.first,
+                                ),
+                                METRIC_COMPONENT_NAME,
+                                "actionCircuitOpen",
+                            )
+                            .inc()
+                    } catch (metricsError: Exception) {
+                        log.warn("Failed to record actionCircuitOpen metric for {}", circuitKey.first, metricsError)
+                    }
+                    throw CircuitBreakerOpenError(circuitKey.first, delay)
                 }
             }
             val startTime = request.executionContext.clock.instant()
@@ -388,6 +428,9 @@ open class ActionExecutor
                                 )
                                 // Emit event for async action completion/failure
                                 if (err != null) {
+                                    if (circuitKey != null) {
+                                        actionCircuitBreaker.onFailure(circuitKey.first, err)
+                                    }
                                     eventPublisher.publishEvent(
                                         Event.create(
                                             Event.Type.ACTION_FAILED,
@@ -401,6 +444,9 @@ open class ActionExecutor
                                         )
                                     )
                                 } else {
+                                    if (circuitKey != null) {
+                                        actionCircuitBreaker.onSuccess(circuitKey.first)
+                                    }
                                     eventPublisher.publishEvent(
                                         Event.create(
                                             Event.Type.ACTION_COMPLETED,
@@ -422,6 +468,9 @@ open class ActionExecutor
                                 .isTransient(false)
                     }
                     countActionResult(request)
+                    if (circuitKey != null) {
+                        actionCircuitBreaker.onSuccess(circuitKey.first)
+                    }
                     // Emit event for successful action completion
                     eventPublisher.publishEvent(
                         Event.create(
@@ -458,6 +507,9 @@ open class ActionExecutor
                 // This is the error we want to report to metrics, we want to know the underlying error
                 // type and not the wrapper type.
                 val cause = if (e is InvocationTargetException) e.cause else e
+                if (circuitKey != null && cause != null) {
+                    actionCircuitBreaker.onFailure(circuitKey.first, cause)
+                }
                 countActionResult(request, wrappedError, cause)
                 // Emit event for action failure
                 eventPublisher.publishEvent(
@@ -503,6 +555,22 @@ open class ActionExecutor
                     )
                 }
             }
+        }
+
+        private fun resolveCircuitKey(request: ExecuteActionRequest): Pair<String, CircuitBreaker>? {
+            val annotation =
+                request.originalMethod.getAnnotation(CircuitBreaker::class.java)
+                    ?: if (!request.isCompensatingAction) {
+                        request.baseActionClass.getAnnotation(CircuitBreaker::class.java)
+                    } else {
+                        null
+                    }
+                    ?: return null
+            val key =
+                annotation.key.ifBlank {
+                    "${request.baseActionClass.simpleName}#${request.actionMethodName}"
+                }
+            return key to annotation
         }
 
         /** Counts an action stopped mid-flight by a cancel, and returns the error that ends the run as cancelled. */
