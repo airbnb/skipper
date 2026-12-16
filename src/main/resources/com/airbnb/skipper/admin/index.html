@@ -796,11 +796,15 @@ Workflows list view
   //
   // safeParse works around this by pre-processing the raw JSON text: it finds integer values with
   // 16+ digits (the threshold where precision loss can occur) and wraps them in quotes so they
-  // become JSON strings instead of numbers. The lookbehind (?<=") ensures we only match a colon
-  // that follows a JSON key's closing quote, preventing false matches on large integers that
-  // appear inside string values (e.g. "fileId: 1689209556184977785" in an error message).
+  // become JSON strings instead of numbers. String literals are matched first and left untouched, so
+  // integers inside string values are never rewritten, including escaped JSON such as
+  // "{\"orderId\":1234567890123456789}", where quoting the number would end the string early.
+  const SAFE_PARSE_TOKEN = /"[^"\\]*(?:\\.[^"\\]*)*"|(?<![\w.+-])(-?\d{16,})(?![\w.])/g;
+
   function safeParse(text) {
-    return JSON.parse(text.replace(/(?<=")(\s*):(\s*)(-?\d{16,})\b/g, '$1:$2"$3"'));
+    return JSON.parse(text.replace(SAFE_PARSE_TOKEN, function(token, bigInt) {
+      return bigInt === undefined ? token : '"' + bigInt + '"';
+    }));
   }
 
   // Wrapper around $.ajax that fetches JSON as raw text and applies safeParse,
