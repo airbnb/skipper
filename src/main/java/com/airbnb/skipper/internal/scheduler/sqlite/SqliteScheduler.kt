@@ -49,9 +49,8 @@ import org.sqlite.SQLiteException
  *   xerial sqlite-jdbc driver (SQLite locks at connection/transaction granularity, so an
  *   interleaved write on the same connection while a SELECT cursor is open yields
  *   `SQLITE_BUSY`/"database table is locked"). The leasing semantics are otherwise identical.
- * - The MySQL-only `CRC32(CONVERT(task_id USING utf8mb4)) % 1000` partition predicate is replaced
- *   with **Java-side bucket filtering** via [BucketPartitioner.hashToBucket] (which computes the
- *   same CRC32%1000 in Java), applied to the materialized rows.
+ * - SQLite stores the CRC32 bucket calculated by [BucketPartitioner.hashToBucket] at insert time.
+ *   Partitioned fetches also consider ready legacy tasks without a bucket.
  * - Duplicate-key detection in [schedule] uses SQLite's `SQLITE_CONSTRAINT` (primary result code
  *   19) rather than MySQL's [java.sql.SQLIntegrityConstraintViolationException]. See
  *   [isUniqueConstraintViolation].
@@ -166,8 +165,8 @@ class SqliteScheduler
                 val insertSql =
                     "INSERT INTO $schedulerTasksTable (task_id, owner, run_after, payload, type," +
                         " dedup_token, execution_timeout_secs, status, retry_count," +
-                        " should_refresh_payload, version,created_at, updated_at, queue_name) VALUES (?, ?, ?, ?," +
-                        " ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                        " should_refresh_payload, version,created_at, updated_at, queue_name, task_bucket) VALUES (?, ?, ?, ?," +
+                        " ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
                 val now = clock.instant().truncatedTo(ChronoUnit.MILLIS)
                 val runAfter =
                     (request.runAfter ?: Instant.EPOCH).truncatedTo(ChronoUnit.MILLIS)
@@ -189,6 +188,7 @@ class SqliteScheduler
                             ps.setTimestamp(++i, Timestamp.from(now)) // created_at
                             ps.setTimestamp(++i, Timestamp.from(now)) // updated_at
                             ps.setString(++i, request.queue)
+                            ps.setInt(++i, bucketPartitioner.hashToBucket(request.id))
                             val rowsInserted = ps.executeUpdate()
                             if (rowsInserted != 1) {
                                 throw InternalError("failed to insert new task with id: " + request.id)
@@ -230,10 +230,10 @@ class SqliteScheduler
             partition: BucketRange?,
             queue: String?,
         ): List<Task<T>> {
-            if (partition == null) {
-                return transactionManager.retryOnTransientLockContention { fetchOnce(limit, queue) }
+            if (partition != null && partition.startInclusive >= partition.endExclusive) {
+                return List.empty()
             }
-            return transactionManager.retryOnTransientLockContention { fetchPartitionedOnce(limit, partition, queue) }
+            return transactionManager.retryOnTransientLockContention { fetchOnce(limit, partition, queue) }
         }
 
         override fun dueQueues(): List<String> =
@@ -278,14 +278,26 @@ class SqliteScheduler
          */
         private fun <T> fetchOnce(
             limit: Int,
+            partition: BucketRange?,
             queue: String?,
         ): List<Task<T>> {
             try {
-                val querySql =
+                val readySql =
                     "SELECT * FROM $schedulerTasksTable " +
-                        "WHERE owner = ? AND status IN (?, ?) AND run_after <= ? " +
-                        queueFilter(queue) +
-                        "ORDER BY RANDOM() LIMIT ?"
+                        "WHERE owner = ? AND status IN (?, ?) AND run_after <= ? " + queueFilter(queue)
+                val querySql =
+                    if (partition == null) {
+                        readySql + "ORDER BY RANDOM() LIMIT ?"
+                    } else {
+                        // Keep the two bucket predicates in separate branches so SQLite can use
+                        // the bucket index for both. Apply one random ordering and limit.
+                        "WITH ready AS NOT MATERIALIZED ($readySql) " +
+                            "SELECT * FROM (" +
+                            "SELECT * FROM ready WHERE task_bucket >= ? AND task_bucket < ? " +
+                            "UNION ALL SELECT * FROM ready WHERE task_bucket IS NULL" +
+                            ") ORDER BY RANDOM() LIMIT ?"
+                    }
+                val metricSource = if (partition == null) "fetch" else "fetchPartitioned"
                 val updateSql =
                     "UPDATE $schedulerTasksTable SET status = ?, version = ?, run_after = ?, " +
                         "retry_count = retry_count + 1 " +
@@ -298,7 +310,7 @@ class SqliteScheduler
                     val candidates = java.util.ArrayList<Candidate<T>>()
                     try {
                         conn.prepareStatement(querySql).use { ps ->
-                            metrics.timer(METRICS_COMPONENT, "fetchTime").time().use { _ ->
+                            metrics.timer(METRICS_COMPONENT, "${metricSource}Time").time().use { _ ->
                                 var i = 0
                                 ps.setString(++i, owner)
                                 ps.setString(++i, Task.Status.PENDING.name)
@@ -307,7 +319,11 @@ class SqliteScheduler
                                 if (queue != null) {
                                     ps.setString(++i, queue)
                                 }
-                                ps.setInt(++i, limit)
+                                if (partition != null) {
+                                    ps.setInt(++i, partition.startInclusive)
+                                    ps.setInt(++i, partition.endExclusive)
+                                }
+                                ps.setInt(++i, if (partition == null) limit else limit.coerceAtLeast(0))
                                 ps.executeQuery().use { rs ->
                                     while (rs.next()) {
                                         candidates.add(
@@ -320,72 +336,7 @@ class SqliteScheduler
                     } catch (e: SQLException) {
                         throw InternalError("Failed to fetch tasks", e)
                     }
-                    return leaseCandidates(conn, updateSql, candidates, "fetchGetLease")
-                }
-            } catch (
-                @Suppress("TooGenericExceptionCaught") `$ex`: Throwable
-            ) {
-                throw SneakyThrow.sneakyThrow(`$ex`)
-            }
-        }
-
-        /** One attempt at the partitioned [fetch]; see [fetchOnce] for why it is retried. */
-        private fun <T> fetchPartitionedOnce(
-            limit: Int,
-            partition: BucketRange,
-            queue: String?,
-        ): List<Task<T>> {
-            try {
-                // Java-side bucket filtering: run the base query WITHOUT the MySQL-only CRC32 predicate,
-                // materialize the candidate rows, then keep only rows whose BucketPartitioner.hashToBucket
-                // bucket falls in [startInclusive, endExclusive). hashToBucket computes the same CRC32%1000
-                // as MySQL, so the same tasks qualify. Because the filter runs after the read, the read must
-                // over-fetch: it pages PARTITION_CANDIDATE_PAGE_SIZE candidates (at least `limit`), exactly
-                // as the UDS scheduler pages a fixed candidate window before filtering in memory, and only
-                // the first `limit` survivors are leased. Reading just `limit` rows would starve the
-                // partition in proportion to the share of the queue owned by other members.
-                val candidatePageSize = maxOf(limit, PARTITION_CANDIDATE_PAGE_SIZE)
-                val querySql =
-                    "SELECT * FROM $schedulerTasksTable " +
-                        "WHERE owner = ? AND status IN (?, ?) AND run_after <= ? " +
-                        queueFilter(queue) +
-                        "ORDER BY RANDOM() LIMIT ?"
-                val updateSql =
-                    "UPDATE $schedulerTasksTable SET status = ?, version = ?, run_after = ?, " +
-                        "retry_count = retry_count + 1 " +
-                        "WHERE owner = ? AND task_id = ? AND version = ?"
-                transactionManager.getConnection().use { conn ->
-                    conn.autoCommit = true
-                    // Materialize all candidate rows and close the ResultSet BEFORE any lease UPDATE (see
-                    // fetch(int) for why). Bucket filtering is applied to the materialized list.
-                    val candidates = java.util.ArrayList<Candidate<T>>()
-                    try {
-                        conn.prepareStatement(querySql).use { ps ->
-                            metrics.timer(METRICS_COMPONENT, "fetchPartitionedTime").time().use { _ ->
-                                var i = 0
-                                ps.setString(++i, owner)
-                                ps.setString(++i, Task.Status.PENDING.name)
-                                ps.setString(++i, Task.Status.RUNNING.name)
-                                ps.setTimestamp(++i, Timestamp.from(clock.instant()))
-                                if (queue != null) {
-                                    ps.setString(++i, queue)
-                                }
-                                ps.setInt(++i, candidatePageSize)
-                                ps.executeQuery().use { rs ->
-                                    while (rs.next() && candidates.size < limit) {
-                                        val taskId = rs.getString("task_id")
-                                        val bucket = bucketPartitioner.hashToBucket(taskId)
-                                        if (bucket >= partition.startInclusive && bucket < partition.endExclusive) {
-                                            candidates.add(Candidate(taskId, rs.getInt("version"), recordToModel(rs)))
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    } catch (e: SQLException) {
-                        throw InternalError("Failed to fetch partitioned tasks", e)
-                    }
-                    return leaseCandidates(conn, updateSql, candidates, "fetchPartitionedGetLease")
+                    return leaseCandidates(conn, updateSql, candidates, "${metricSource}GetLease")
                 }
             } catch (
                 @Suppress("TooGenericExceptionCaught") `$ex`: Throwable
@@ -894,12 +845,6 @@ class SqliteScheduler
             private val log = org.slf4j.LoggerFactory.getLogger(SqliteScheduler::class.java)
 
             private const val METRICS_COMPONENT = "sqliteScheduler"
-
-            /**
-             * Rows read per partitioned fetch before the in-memory bucket filter is applied (the UDS
-             * scheduler's fixed candidate window); raised to `limit` when a caller asks for more.
-             */
-            private const val PARTITION_CANDIDATE_PAGE_SIZE = 50
 
             /** SQLite primary result code for a constraint violation (`SQLITE_CONSTRAINT`). */
             private const val SQLITE_CONSTRAINT = 19
