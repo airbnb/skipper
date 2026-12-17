@@ -78,6 +78,23 @@ class AdminResourceJsonTest {
     }
 
     @Test
+    fun indexLoadsTheSharedSafeJsonScript() {
+        val response = admin.index()
+        assertEquals(MediaType.TEXT_HTML_TYPE, response.mediaType)
+        val html = (response.entity as InputStream).use { String(it.readBytes(), Charsets.UTF_8) }
+        assertTrue(html.contains("<script src=\"/skipper/admin/safe-json.js\"></script>"), html.take(200))
+    }
+
+    @Test
+    fun missingClasspathResourceIsAServerError() {
+        val ex = assertThrows(WebApplicationException::class.java) {
+            AdminResource.classpathResource("missing.js", MediaType.TEXT_PLAIN)
+        }
+        assertEquals(Response.Status.INTERNAL_SERVER_ERROR.statusCode, ex.response.status)
+        assertEquals("Admin UI resource (missing.js) not found on classpath", ex.response.entity)
+    }
+
+    @Test
     fun skipperKeysAreSnakeCase() {
         val stats = json(admin.getDashboardStats())
         assertTrue(stats.has("exhausted_retries_count"), stats.toString())
