@@ -116,6 +116,21 @@ class AdminResource
         }
 
         @GET
+        @Path("/safe-json.js")
+        @Produces(JAVASCRIPT)
+        fun safeJsonScript(): Response {
+            val script: InputStream =
+                AdminResource::class.java.getResourceAsStream(SAFE_JSON_SCRIPT)
+                    ?: throw WebApplicationException(
+                        Response.status(Response.Status.INTERNAL_SERVER_ERROR)
+                            .entity("Admin UI resource ($SAFE_JSON_SCRIPT) not found on classpath")
+                            .type(MediaType.TEXT_PLAIN)
+                            .build(),
+                    )
+            return Response.ok(script, JAVASCRIPT).build()
+        }
+
+        @GET
         @Produces(MediaType.APPLICATION_JSON)
         @Path("/workflows/{id}")
         fun getWorkflowInstance(
@@ -991,6 +1006,8 @@ class AdminResource
             private const val DASHBOARD_STATS_EXHAUSTED_RETRIES_LIMIT = 1000
             private const val MIN_SEARCH_LIMIT = 1
             private const val MAX_SEARCH_LIMIT = 500
+            private const val JAVASCRIPT = "text/javascript"
+            private const val SAFE_JSON_SCRIPT = "safe-json.js"
 
             private fun encodeCursor(
                 createdAt: Instant,

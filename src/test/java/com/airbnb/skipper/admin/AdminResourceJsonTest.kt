@@ -9,6 +9,7 @@ import com.example.adminjson.Greeting
 import com.example.adminjson.Payout
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
+import java.io.InputStream
 import java.time.Instant
 import javax.ws.rs.WebApplicationException
 import javax.ws.rs.core.MediaType
@@ -65,6 +66,15 @@ class AdminResourceJsonTest {
         assertEquals(Response.Status.OK.statusCode, response.status)
         assertEquals(MediaType.APPLICATION_JSON_TYPE, response.mediaType)
         assertTrue(response.entity is String, "entity should be serialized by the resource, not the host")
+    }
+
+    @Test
+    fun servesTheSharedSafeJsonScript() {
+        val response = admin.safeJsonScript()
+        assertEquals(Response.Status.OK.statusCode, response.status)
+        assertEquals("text/javascript", response.mediaType.toString())
+        val script = (response.entity as InputStream).use { String(it.readBytes(), Charsets.UTF_8) }
+        assertTrue(script.contains("function safeParseJson(text)"), script)
     }
 
     @Test
