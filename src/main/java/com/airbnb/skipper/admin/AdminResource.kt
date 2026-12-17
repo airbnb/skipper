@@ -104,16 +104,13 @@ class AdminResource
             // from the JSON endpoints below. It is shipped as a classpath resource and returned
             // directly so this resource stays pure JAX-RS (no dependency on a server-side view/template
             // renderer such as Dropwizard Views + FreeMarker).
-            val html: InputStream =
-                AdminResource::class.java.getResourceAsStream("index.html")
-                    ?: throw WebApplicationException(
-                        Response.status(Response.Status.INTERNAL_SERVER_ERROR)
-                            .entity("Admin UI resource (index.html) not found on classpath")
-                            .type(MediaType.TEXT_PLAIN)
-                            .build(),
-                    )
-            return Response.ok(html, MediaType.TEXT_HTML).build()
+            return classpathResource("index.html", MediaType.TEXT_HTML)
         }
+
+        @GET
+        @Path("/safe-json.js")
+        @Produces(JAVASCRIPT)
+        fun safeJsonScript(): Response = classpathResource(SAFE_JSON_SCRIPT, JAVASCRIPT)
 
         @GET
         @Produces(MediaType.APPLICATION_JSON)
@@ -991,6 +988,23 @@ class AdminResource
             private const val DASHBOARD_STATS_EXHAUSTED_RETRIES_LIMIT = 1000
             private const val MIN_SEARCH_LIMIT = 1
             private const val MAX_SEARCH_LIMIT = 500
+            private const val JAVASCRIPT = "text/javascript; charset=utf-8"
+            private const val SAFE_JSON_SCRIPT = "safe-json.js"
+
+            internal fun classpathResource(
+                name: String,
+                mediaType: String
+            ): Response {
+                val stream: InputStream =
+                    AdminResource::class.java.getResourceAsStream(name)
+                        ?: throw WebApplicationException(
+                            Response.status(Response.Status.INTERNAL_SERVER_ERROR)
+                                .entity("Admin UI resource ($name) not found on classpath")
+                                .type(MediaType.TEXT_PLAIN)
+                                .build(),
+                        )
+                return Response.ok(stream, mediaType).build()
+            }
 
             private fun encodeCursor(
                 createdAt: Instant,

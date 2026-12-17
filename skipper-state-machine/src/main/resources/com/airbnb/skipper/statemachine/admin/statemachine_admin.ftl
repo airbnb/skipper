@@ -573,28 +573,15 @@
       + '<div class="json-detail" id="' + id + '">' + escHtml(pretty) + '</div>';
   }
 
-  /**
-   * Quotes bare integer values in JSON text that exceed Number.MAX_SAFE_INTEGER
-   * to prevent precision loss during JSON.parse.
-   */
-  function safeguardLargeIntegers(text) {
-    return text.replace(
-      /:\s*(\d{16,})\s*([,\}\]])/g,
-      function(match, num, suffix) {
-        return Number(num) > Number.MAX_SAFE_INTEGER
-          ? ':"' + num + '"' + suffix
-          : match;
-      }
-    );
-  }
+  <#include "/com/airbnb/skipper/admin/safe-json.js" parse=false>
 
-  /** Fetches a workflow by ID as text, safeguards large integers, then parses JSON. */
+  /** Fetches a workflow by ID as text and parses it with safeParseJson (safe-json.js). */
   function fetchWorkflowJson(id) {
     return $.ajax({
       url: API_BASE + encodeURIComponent(id) + '?includeChildren=true',
       dataType: 'text'
     }).then(function(text) {
-      return JSON.parse(safeguardLargeIntegers(text));
+      return safeParseJson(text);
     });
   }
 

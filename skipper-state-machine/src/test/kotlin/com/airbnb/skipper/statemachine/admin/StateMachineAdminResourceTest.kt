@@ -16,6 +16,7 @@ import com.airbnb.skipper.statemachine.StateMachineAdminSnapshot
 import com.airbnb.skipper.statemachine.StateMachineBuilder
 import com.airbnb.skipper.statemachine.StateMachineCheckpoint
 import com.airbnb.skipper.statemachine.StateMachineEvent
+import io.dropwizard.views.freemarker.FreemarkerViewRenderer
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -23,9 +24,11 @@ import io.vavr.collection.HashMap
 import io.vavr.collection.Map as VavrMap
 import io.vavr.control.Either
 import io.vavr.control.Option
+import java.io.ByteArrayOutputStream
 import java.nio.charset.StandardCharsets
 import java.time.Duration
 import java.time.Instant
+import java.util.Locale
 import java.util.concurrent.CompletableFuture
 import javax.ws.rs.WebApplicationException
 import org.assertj.core.api.Assertions.assertThat
@@ -649,6 +652,15 @@ class StateMachineAdminResourceTest {
         assertThat(view).isInstanceOf(StateMachineAdminView::class.java)
         assertThat(view.templateName).endsWith("statemachine_admin.ftl")
         assertThat(view.charset).hasValue(StandardCharsets.UTF_8)
+    }
+
+    @Test
+    fun `index template inlines the shared safe-json script`() {
+        val out = ByteArrayOutputStream()
+        FreemarkerViewRenderer().apply { configure(emptyMap()) }.render(resource.index(), Locale.US, out)
+
+        val html = out.toString(StandardCharsets.UTF_8)
+        assertThat(html).contains("function safeParseJson(text)").doesNotContain("#include")
     }
 
     // ── Helpers ──
