@@ -72,7 +72,8 @@ class AdminResourceJsonTest {
     fun servesTheSharedSafeJsonScript() {
         val response = admin.safeJsonScript()
         assertEquals(Response.Status.OK.statusCode, response.status)
-        assertEquals("text/javascript", response.mediaType.toString())
+        assertEquals("text/javascript", "${response.mediaType.type}/${response.mediaType.subtype}")
+        assertEquals("utf-8", response.mediaType.parameters["charset"])
         val script = (response.entity as InputStream).use { String(it.readBytes(), Charsets.UTF_8) }
         assertTrue(script.contains("function safeParseJson(text)"), script)
     }

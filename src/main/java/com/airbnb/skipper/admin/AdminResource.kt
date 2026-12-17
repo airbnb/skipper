@@ -988,7 +988,7 @@ class AdminResource
             private const val DASHBOARD_STATS_EXHAUSTED_RETRIES_LIMIT = 1000
             private const val MIN_SEARCH_LIMIT = 1
             private const val MAX_SEARCH_LIMIT = 500
-            private const val JAVASCRIPT = "text/javascript"
+            private const val JAVASCRIPT = "text/javascript; charset=utf-8"
             private const val SAFE_JSON_SCRIPT = "safe-json.js"
 
             internal fun classpathResource(
