@@ -15,6 +15,7 @@ import com.airbnb.skipper.internal.storage.mysql.MySqlWorkflowStore
 import com.airbnb.skipper.internal.storage.sqlite.SqliteWorkflowStore
 import com.airbnb.skipper.util.SpanTagger
 import com.google.common.util.concurrent.ThreadFactoryBuilder
+import java.sql.Connection
 import java.time.Clock
 import java.time.Duration
 import java.util.UUID
@@ -236,6 +237,13 @@ class SkipperConfig(
      * Custom implementations can override this.
      */
     var spanTagger: SpanTagger = SpanTagger.DEFAULT,
+    /**
+     * JDBC transaction isolation level applied to connections managed by
+     * [JdbcTransactionManager.MySqlFactory]. Defaults to [Connection.TRANSACTION_READ_COMMITTED] to
+     * prevent InnoDB gap-lock deadlocks under concurrent scheduler writes. Set to `null` to
+     * preserve the underlying [DataSource] default.
+     */
+    var mySqlTransactionIsolation: Int? = Connection.TRANSACTION_READ_COMMITTED,
 ) {
     companion object {
         @JvmField
