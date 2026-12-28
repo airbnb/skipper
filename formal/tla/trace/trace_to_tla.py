@@ -232,7 +232,24 @@ def model_files(workflow, header):
     return tla, cfg
 
 
-def convert(path, out_dir):
+SEVERAL_RUNTIMES = "the workflow ran on more than one runtime"
+
+
+def workflows_on_several_runtimes(paths):
+    """Ids of workflows that appear in more than one trace file.
+
+    A trace file holds the writes of one runtime. When two runtimes share a database, each file has
+    only part of such a workflow's history, and the model cannot follow a partial history.
+    """
+    seen, several = set(), set()
+    for path in paths:
+        ids = {json.loads(line).get("wf") for line in list(open(path))[1:]}
+        several |= ids & seen
+        seen |= ids
+    return several
+
+
+def convert(path, out_dir, several_runtimes=frozenset()):
     lines = [json.loads(line) for line in open(path)]
     if not lines:
         return
@@ -254,6 +271,10 @@ def convert(path, out_dir):
         previous = workflow.events[-1] if workflow.events else None
         e["noop"] = durable(e) == (durable(previous) if previous else durable_initial())
         workflow.events.append(e)
+
+    for wid in workflows:
+        if wid in several_runtimes:
+            skipped.setdefault(wid, SEVERAL_RUNTIMES)
 
     base = os.path.splitext(os.path.basename(path))[0]
     for wid, workflow in workflows.items():
@@ -285,8 +306,9 @@ def main():
     parser.add_argument("traces", nargs="+")
     parser.add_argument("--out", required=True)
     args = parser.parse_args()
+    several_runtimes = workflows_on_several_runtimes(args.traces)
     for path in args.traces:
-        convert(path, args.out)
+        convert(path, args.out, several_runtimes)
 
 
 if __name__ == "__main__":
