@@ -56,6 +56,9 @@ READS = {"WfRead", "WfRun", "SignalStart", "SignalRejected"}
 SIGNAL_REFUSED = {"COMPLETED", "ERROR", "TIMEOUT", "COMPENSATION_COMPLETED", "CANCELLED",
                   "COMPENSATION_IN_PROGRESS", "COMPENSATION_ERROR"}
 
+# Statuses a workflow ends in.
+FINISHED = {"COMPLETED", "ERROR", "TIMEOUT", "COMPENSATION_COMPLETED", "CANCELLED"}
+
 # Writes to rows the model does not track. storeActionCheckpoints never touches the workflow row
 # on the JDBC stores.
 IGNORED_OPS = {"storeActionCheckpoints", "persistSignal", "updateSignalStatus"}
@@ -132,6 +135,11 @@ def normalise(workflow, event, header, action):
             raise OutOfScope("execution timeout")
     for timer_id in state["timers"]:
         workflow.timer_index(timer_id)
+    # A callback handler that throws after the outcome was saved makes the task retry, so the
+    # callback is called again. The model has no callbacks, so it has no retry of a finished workflow.
+    if event["op"] == "rescheduleForRetry" and event.get("task") == workflow.id \
+            and state["wf"] and state["wf"]["st"] in FINISHED:
+        raise OutOfScope("a callback handler failed after the workflow finished")
 
     # A lease-setting write leaves its run_after on the task: remember it, so a later snapshot of
     # the same value reads as a lease rather than as a short backoff.
