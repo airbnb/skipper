@@ -101,7 +101,7 @@ sequenceDiagram
     Note over SM: → OPEN (10:00:00) [2h 15m]
     Ext->>SM: AgentAssigned (10:00:01)
     Note right of Ext: {agentId=99}
-    SM->>Act: markAwaitingAgent() #0 (10:00:02)
+    SM->>Act: markAwaitingAgent() #35;0 (10:00:02)
     Act-->>SM: ok [150ms]
     Timer->>SM: timeout(PT120H) (12:15:00)
     Note over SM: → EXPIRED (12:15:00)

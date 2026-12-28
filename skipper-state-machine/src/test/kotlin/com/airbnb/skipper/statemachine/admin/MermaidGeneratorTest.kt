@@ -102,9 +102,9 @@ class MermaidGeneratorTest {
         )
 
         assertThat(diagram).contains("participant Act as Actions")
-        assertThat(diagram).contains("SM->>Act: StatusActions.updateStatus() #0 (00:00:01)")
+        assertThat(diagram).contains("SM->>Act: StatusActions.updateStatus() #35;0 (00:00:01)")
         assertThat(diagram).contains("Act-->>SM: ok [100ms]")
-        assertThat(diagram).contains("SM->>Act: NotifyActions.sendNotification() #0 (00:00:02)")
+        assertThat(diagram).contains("SM->>Act: NotifyActions.sendNotification() #35;0 (00:00:02)")
         assertThat(diagram).contains("Act-->>SM: error [100ms]")
     }
 
@@ -190,10 +190,10 @@ class MermaidGeneratorTest {
                 Note over SM: → OPEN (00:00:01) [1s]
                 Ext->>SM: ResponseCreated (00:00:02)
                 Note over SM: → OPEN (00:00:02) [4s]
-                SM->>Act: StatusActions.markActive() #0 (00:00:03)
+                SM->>Act: StatusActions.markActive() #35;0 (00:00:03)
                 Act-->>SM: ok [100ms]
                 Timer->>SM: after(PT168H) (00:00:04)
-                SM->>Act: NotifyActions.notifyHost() #0 (00:00:05)
+                SM->>Act: NotifyActions.notifyHost() #35;0 (00:00:05)
                 Act-->>SM: ok [200ms]
                 Ext->>SM: Revoked (00:00:06)
                 Note over SM: → CLOSED (00:00:07) [2s]
@@ -320,6 +320,16 @@ class MermaidGeneratorTest {
         val diagram = MermaidGenerator.generateSequenceDiagram(states, events, emptyList())
 
         assertThat(diagram).contains("Note right of Ext: line1 line2line3")
+    }
+
+    @Test
+    fun `characters reserved by Mermaid are escaped in payloads`() {
+        val states = listOf(StateEntry("OPEN", tsView(1000L)))
+        val events = listOf(EventEntry("Ev", "note=order #5; ship it", tsView(2000L)))
+
+        val diagram = MermaidGenerator.generateSequenceDiagram(states, events, emptyList())
+
+        assertThat(diagram).contains("Note right of Ext: note=order #35;5#59; ship it")
     }
 
     @Test
@@ -774,10 +784,10 @@ class MermaidGeneratorTest {
 
         assertThat(diagram).contains("participant Act as Actions")
         assertThat(diagram).contains(
-            "SM->>Act: OpportunityBoardResponseMetricsMiddleware.beforeTransitionMiddleware() #0",
+            "SM->>Act: OpportunityBoardResponseMetricsMiddleware.beforeTransitionMiddleware() #35;0",
         )
         assertThat(diagram).contains(
-            "SM->>Act: OpportunityBoardResponseMetricsMiddleware.afterTransitionMiddleware() #0",
+            "SM->>Act: OpportunityBoardResponseMetricsMiddleware.afterTransitionMiddleware() #35;0",
         )
         assertThat(diagram).contains("Note over SM: Before MW [10ms]")
         assertThat(diagram).contains("Note over SM: After MW [15ms]")
