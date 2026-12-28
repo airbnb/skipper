@@ -104,6 +104,8 @@ public interface Scheduler {
    * there is no longer a task with the given ID, this will be a no-op.
    *
    * @param task The task to remove
+   * @throws com.airbnb.skipper.internal.InternalError when storage fails the delete before it
+   *     commits. Nothing was removed.
    */
   <T> void remove(Task<T> task);
 
@@ -125,6 +127,8 @@ public interface Scheduler {
    *
    * @param task The task to reschedule
    * @param runAfter The time to reschedule the task for
+   * @throws com.airbnb.skipper.internal.InternalError when storage fails the update before it
+   *     commits. Nothing was changed.
    */
   <T> void rescheduleForRetry(Task<T> task, Instant runAfter);
 
