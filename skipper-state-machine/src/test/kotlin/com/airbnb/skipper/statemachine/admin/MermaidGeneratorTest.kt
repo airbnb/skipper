@@ -231,6 +231,22 @@ class MermaidGeneratorTest {
         )
 
         assertThat(diagram).contains("participant Timer as Timers")
+        assertThat(diagram).contains("Note over Timer,SM: [Scheduled] timeout(PT336H) fires at")
+        assertThat(diagram).doesNotContain("Act")
+    }
+
+    @Test
+    fun `pending timer notes span to the Actions participant when there are actions`() {
+        val diagram = MermaidGenerator.generateSequenceDiagram(
+            listOf(StateEntry("OPEN", tsView(1000L))),
+            emptyList(),
+            emptyList(),
+            actionHistory = listOf(
+                ActionEntry("StatusActions", "updateStatus", 0, tsView(1500L), tsView(1600L), true, false, null, null),
+            ),
+            pendingTimers = listOf(PendingTimerInfo("timeout", "PT336H", tsView(100_000L))),
+        )
+
         assertThat(diagram).contains("Note over Timer,Act: [Scheduled] timeout(PT336H) fires at")
     }
 
