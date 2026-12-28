@@ -1568,6 +1568,9 @@ class MySqlWorkflowStore
                             val selectSql =
                                 "SELECT `id` FROM $actionCheckpointsTable WHERE owner = ? AND workflow_id = ?" +
                                     " AND action_class = ? AND action_method = ? AND iteration = ?" +
+                                    // A named checkpoint is stored with iteration 0 whatever its position, so
+                                    // without this a positional pivot could match an earlier named call.
+                                    " AND checkpoint_name IS NULL" +
                                     " ORDER BY `id` ASC LIMIT 1"
                             conn.prepareStatement(selectSql).use { ps ->
                                 ps.setString(1, owner)
