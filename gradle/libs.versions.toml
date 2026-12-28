@@ -53,6 +53,9 @@ lombok = "1.18.30"
 mariadb4j = "2.6.0"
 mariadbJavaClient = "3.5.1"
 mysqlConnectorJava = "5.1.48"
+# GraalJS runs the admin UI's shared safe-json.js in SafeJsonScriptTest. Nashorn cannot: the
+# script's regex uses lookbehind. 24.1.x is the last line that runs on the JDK 17 toolchain.
+graalPolyglot = "24.1.2"
 
 # skipper-state-machine module pins (shared catalog; core itself does not use these).
 # Main deps: zstd-jni (state-codec compression); dropwizard-views(+freemarker) for the admin
@@ -99,6 +102,8 @@ junit-jupiter-engine = { module = "org.junit.jupiter:junit-jupiter-engine", vers
 junit-vintage-engine = { module = "org.junit.vintage:junit-vintage-engine", version.ref = "junitJupiter" }
 junit4 = { module = "junit:junit", version.ref = "junit4" }
 assertj = { module = "org.assertj:assertj-core", version.ref = "assertj" }
+graal-polyglot = { module = "org.graalvm.polyglot:polyglot", version.ref = "graalPolyglot" }
+graal-js = { module = "org.graalvm.polyglot:js-community", version.ref = "graalPolyglot" }
 mockito-core = { module = "org.mockito:mockito-core", version.ref = "mockito" }
 mockito-kotlin = { module = "org.mockito.kotlin:mockito-kotlin", version.ref = "mockitoKotlin" }
 kotlin-test-junit5 = { module = "org.jetbrains.kotlin:kotlin-test-junit5", version.ref = "kotlin" }

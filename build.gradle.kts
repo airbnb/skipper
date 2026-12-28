@@ -147,6 +147,9 @@ dependencies {
     testImplementation(libs.opentracing.mock)
     // AdminResource builds javax.ws.rs Responses; a JAX-RS RuntimeDelegate must exist to do so.
     testRuntimeOnly(libs.jersey.common)
+    // SafeJsonScriptTest runs the admin UI's safe-json.js under GraalJS.
+    testImplementation(libs.graal.polyglot)
+    testRuntimeOnly(libs.graal.js)
     // testutils/tests use Guice (com.google.inject.*); main only needs javax.inject. Guice 6.x
     // still supports javax.inject bindings (@Named(UTC_CLOCK), etc.).
     testImplementation(libs.guice)

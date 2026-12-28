@@ -763,6 +763,7 @@ Workflows list view
 
 <script src="https://code.jquery.com/jquery-3.5.1.min.js" integrity="sha256-9/aliU8dGd2tb6OSsuzixeV4y/faTqgFtohetphbbj0=" crossorigin="anonymous"></script>
 <script src="https://cdn.jsdelivr.net/npm/handlebars@4.7.8/dist/handlebars.min.js"></script>
+<script src="/skipper/admin/safe-json.js"></script>
 <script>
   // ===================================================================================================================
   // Shared helpers
@@ -790,30 +791,13 @@ Workflows list view
     return running ? 'RUNNING' : status;
   }
 
-  // JavaScript's Number type only safely represents integers up to 2^53-1 (Number.MAX_SAFE_INTEGER).
-  // Java Long/i64 values can reach 2^63-1. When jQuery parses JSON via native JSON.parse(), any
-  // integer exceeding 2^53-1 silently loses precision (e.g. 9007199254740993 becomes 9007199254740992).
-  //
-  // safeParse works around this by pre-processing the raw JSON text: it finds integer values with
-  // 16+ digits (the threshold where precision loss can occur) and wraps them in quotes so they
-  // become JSON strings instead of numbers. String literals are matched first and left untouched, so
-  // integers inside string values are never rewritten, including escaped JSON such as
-  // "{\"orderId\":1234567890123456789}", where quoting the number would end the string early.
-  const SAFE_PARSE_TOKEN = /"[^"\\]*(?:\\.[^"\\]*)*"|(?<![\w.+-])(-?\d{16,})(?![\w.])/g;
-
-  function safeParse(text) {
-    return JSON.parse(text.replace(SAFE_PARSE_TOKEN, function(token, bigInt) {
-      return bigInt === undefined ? token : '"' + bigInt + '"';
-    }));
-  }
-
-  // Wrapper around $.ajax that fetches JSON as raw text and applies safeParse,
+  // Wrapper around $.ajax that fetches JSON as raw text and applies safeParseJson (safe-json.js),
   // preventing large integer truncation that would occur with $.get's automatic JSON parsing.
   function safeGet(url, onSuccess, onFail) {
     $.ajax({
       url: url,
       dataType: 'text',
-      success: function(text) { onSuccess(safeParse(text)); },
+      success: function(text) { onSuccess(safeParseJson(text)); },
       error: onFail
     });
   }

@@ -109,6 +109,8 @@ dependencies {
     testImplementation(libs.vavr)
     // Several statemachine tests use kotlinx.coroutines.runBlocking.
     testImplementation(libs.kotlinx.coroutines.core)
+    // admin/StateMachineAdminResourceTest renders the template to check its shared-script include.
+    testImplementation(libs.dropwizard.views.freemarker)
 }
 
 tasks.withType<Test>().configureEach {
