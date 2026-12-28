@@ -458,6 +458,10 @@ abstract class Workflow {
      *
      * ## Requirements
      * - The workflow method must have been previously resumed in the same process by calling a signal method.
+     * - The handle completes only when the run the signal resumed executes in this process. With the
+     *   `FORCE_SIGNAL_WORKFLOW_EXEC_IN_SCHEDULER` feature gate on, which is its default, that run goes
+     *   through the scheduler and the handle never completes; read the result from
+     *   [getWorkflowInstanceView] instead.
      *
      * ## Usage
      * ```kotlin
@@ -492,7 +496,8 @@ abstract class Workflow {
             val isCompletableFuture = function.returnType.jvmErasure == CompletableFuture::class ||
                 function.returnType.javaClass.isAssignableFrom(CompletableFuture::class.java)
             if (!isCompletableFuture) {
-                return result.get() as CompletableFuture<R>
+                // The handle already holds the plain value the workflow method returned.
+                return result.thenApply { value -> value as R }
             }
             return result.thenCompose { value ->
                 value as CompletableFuture<R>
@@ -506,7 +511,8 @@ abstract class Workflow {
         if (resumeExecutionMap.containsKey(function.name)) {
             val result = resumeExecutionMap[function.name]!!
             if (!function.returnType.isAssignableFrom(CompletableFuture::class.java)) {
-                return result.get() as CompletableFuture<R>
+                // The handle already holds the plain value the workflow method returned.
+                return result.thenApply { value -> value as R }
             }
             return result.thenCompose { value -> value as CompletableFuture<R> }
         }
