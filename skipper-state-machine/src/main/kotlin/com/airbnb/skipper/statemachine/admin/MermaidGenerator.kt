@@ -154,7 +154,12 @@ object MermaidGenerator {
                     }
                     is TimelineEntry.PendingTimer -> {
                         val deadline = formatTimestamp(entry.timestamp, useDate)
-                        appendLine("    Note over Timer,Act: [Scheduled] ${entry.timerType}(${entry.duration}) fires at $deadline")
+                        // Naming an undeclared participant makes Mermaid add it to the diagram.
+                        val lastParticipant = if (hasActions) "Act" else "SM"
+                        appendLine(
+                            "    Note over Timer,$lastParticipant: " +
+                                "[Scheduled] ${entry.timerType}(${entry.duration}) fires at $deadline",
+                        )
                     }
                     is TimelineEntry.IgnoredEvent -> {
                         val time = formatTimestamp(entry.timestamp, useDate)
