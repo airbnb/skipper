@@ -29,7 +29,7 @@ import java.time.format.DateTimeFormatter
  *     Note over SM: → OPEN (10:00:00) [2h 15m]
  *     Ext->>SM: ResponseCreated (10:00:01)
  *     Note right of Ext: {listingId=123}
- *     SM->>Act: updateStatus() #0 (10:00:02)
+ *     SM->>Act: updateStatus() #35;0 (10:00:02)
  *     Act-->>SM: ok [150ms]
  *     Timer->>SM: timeout(PT336H) (10:14:00)
  *     Note over SM: → EXPIRED (10:14:00)
@@ -42,6 +42,8 @@ object MermaidGenerator {
     private val AFTER_TRANSITION_MIDDLEWARE = ErasedStateMachineMiddleware::afterTransitionMiddleware.name
     private val INVALID_TRANSITION_MIDDLEWARE = ErasedStateMachineMiddleware::onInvalidTransitionMiddleware.name
     private val TERMINAL_STATE_MIDDLEWARE = ErasedStateMachineMiddleware::onTerminalStateReachedMiddleware.name
+
+    private val RESERVED_CHARACTERS = Regex("[#;]")
 
     private val TIME_FORMAT =
         DateTimeFormatter.ofPattern("HH:mm:ss").withZone(ZoneId.of("UTC"))
@@ -162,7 +164,7 @@ object MermaidGenerator {
                     }
                 }
             }
-        }.trimEnd()
+        }.escapeReservedCharacters().trimEnd()
     }
 
     private fun buildTimeline(
@@ -286,6 +288,13 @@ object MermaidGenerator {
             raw
         }
     }
+
+    /**
+     * Mermaid starts a comment at `#` and ends the statement at `;`, wherever they appear in a line.
+     * Nothing in the generated syntax uses either, so every occurrence is label text and becomes a
+     * Mermaid entity code, which renders as the original character.
+     */
+    private fun String.escapeReservedCharacters(): String = replace(RESERVED_CHARACTERS) { "#${it.value.single().code};" }
 
     private fun StringBuilder.appendMiddlewareNote(
         label: String,
